@@ -5,13 +5,33 @@ from __future__ import annotations
 from pathlib import Path
 
 from publisher.config import Settings
-from publisher.dashboard.app import STATIC_INDEX, _connection_badges
+from publisher.dashboard.app import (
+    STATIC_INDEX,
+    _connection_badges,
+    _count_files,
+    _upsert_env_file,
+)
 
 
 def test_dashboard_html_exists_and_is_safe() -> None:
     html = STATIC_INDEX.read_text(encoding="utf-8")
     assert "News Video Publisher" in html
     assert "innerHTML" not in html  # Enforce XSS-safe DOM rendering
+    assert "job-modal" in html
+    assert "dropzone" in html
+
+
+def test_upsert_env_and_count_files(tmp_path: Path) -> None:
+    env = tmp_path / ".env"
+    env.write_text("DRY_RUN=true\n", encoding="utf-8")
+    _upsert_env_file(env, {"DRY_RUN": "false", "YOUTUBE_PRIVACY_STATUS": "unlisted"})
+    text = env.read_text(encoding="utf-8")
+    assert "DRY_RUN=false" in text
+    assert "YOUTUBE_PRIVACY_STATUS=unlisted" in text
+
+    (tmp_path / ".gitkeep").write_text("", encoding="utf-8")
+    (tmp_path / "video.mp4").write_bytes(b"123")
+    assert _count_files(tmp_path) == 2  # .env + video.mp4, ignores .gitkeep
 
 
 def test_connection_badges_never_leak_secrets(tmp_path: Path) -> None:

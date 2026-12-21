@@ -6,16 +6,17 @@
   <title>News Video Publisher — Live Control Center</title>
   <style>
     :root {
-      --bg: #0b1020;
-      --panel: #131a2e;
-      --panel-2: #1b2440;
-      --border: #263253;
-      --text: #e6ecff;
-      --muted: #8fa0c9;
+      --bg: #080c18;
+      --panel: #11182c;
+      --panel-2: #19223d;
+      --border: #253357;
+      --text: #e8eeff;
+      --muted: #8b9ec7;
       --green: #22c55e;
       --red: #ef4444;
       --amber: #f59e0b;
       --blue: #3b82f6;
+      --purple: #a855f7;
       --radius: 12px;
     }
     * { box-sizing: border-box; }
@@ -27,96 +28,143 @@
       line-height: 1.45;
     }
     header {
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      align-items: center;
-      gap: 12px;
-      padding: 16px 24px;
-      background: var(--panel);
-      border-bottom: 1px solid var(--border);
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      gap: 12px; padding: 14px 24px; background: var(--panel);
+      border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 20;
     }
-    .brand { display: flex; align-items: center; gap: 12px; }
-    .brand h1 { margin: 0; font-size: 1.15rem; font-weight: 700; }
+    .brand { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .brand h1 { margin: 0; font-size: 1.15rem; font-weight: 700; letter-spacing: -0.01em; }
+    .pulse {
+      width: 9px; height: 9px; border-radius: 50%; background: var(--green);
+      box-shadow: 0 0 0 0 rgba(34,197,94,.7); animation: pulse 2s infinite;
+    }
+    @keyframes pulse {
+      0% { box-shadow: 0 0 0 0 rgba(34,197,94,.7); }
+      70% { box-shadow: 0 0 0 8px rgba(34,197,94,0); }
+      100% { box-shadow: 0 0 0 0 rgba(34,197,94,0); }
+    }
     .pill {
       display: inline-flex; align-items: center; gap: 6px;
-      padding: 4px 10px; border-radius: 999px; font-size: 0.78rem; font-weight: 600;
+      padding: 4px 10px; border-radius: 999px; font-size: 0.76rem; font-weight: 600;
       border: 1px solid var(--border); background: var(--panel-2);
     }
-    .pill.ok { color: var(--green); border-color: rgba(34,197,94,.4); }
-    .pill.warn { color: var(--amber); border-color: rgba(245,158,11,.4); }
-    .pill.err { color: var(--red); border-color: rgba(239,68,68,.4); }
+    .pill.ok { color: var(--green); border-color: rgba(34,197,94,.45); }
+    .pill.warn { color: var(--amber); border-color: rgba(245,158,11,.45); }
+    .pill.err { color: var(--red); border-color: rgba(239,68,68,.45); }
     .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
     button {
       cursor: pointer; border: 1px solid var(--border); border-radius: 8px;
-      padding: 8px 14px; font-size: 0.85rem; font-weight: 600;
-      color: var(--text); background: var(--panel-2); transition: opacity .15s;
+      padding: 7px 13px; font-size: 0.83rem; font-weight: 600;
+      color: var(--text); background: var(--panel-2); transition: all .15s;
     }
-    button:hover { opacity: .88; }
+    button:hover { border-color: var(--blue); }
     button.danger { background: rgba(239,68,68,.18); border-color: rgba(239,68,68,.5); color: #fecaca; }
     button.success { background: rgba(34,197,94,.18); border-color: rgba(34,197,94,.5); color: #bbf7d0; }
     button.primary { background: rgba(59,130,246,.22); border-color: rgba(59,130,246,.55); color: #dbeafe; }
+    button.sm { padding: 4px 9px; font-size: 0.76rem; }
 
-    main { max-width: 1360px; margin: 0 auto; padding: 20px 24px 40px; }
+    main { max-width: 1420px; margin: 0 auto; padding: 18px 24px 48px; }
+    .tabs {
+      display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px;
+      border-bottom: 1px solid var(--border); padding-bottom: 10px;
+    }
+    .tab-btn { background: transparent; border-color: transparent; color: var(--muted); }
+    .tab-btn.active { background: var(--panel-2); border-color: var(--blue); color: var(--text); }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+
     .grid-kpi {
-      display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-      gap: 14px; margin-bottom: 18px;
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+      gap: 12px; margin-bottom: 16px;
     }
     .card {
       background: var(--panel); border: 1px solid var(--border);
       border-radius: var(--radius); padding: 16px;
     }
-    .kpi-label { color: var(--muted); font-size: 0.8rem; margin-bottom: 6px; }
-    .kpi-value { font-size: 1.75rem; font-weight: 700; }
-    .badges { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
-    .split { display: grid; grid-template-columns: 1.6fr 1fr; gap: 16px; }
-    @media (max-width: 980px) { .split { grid-template-columns: 1fr; } }
+    .kpi-label { color: var(--muted); font-size: 0.78rem; margin-bottom: 4px; }
+    .kpi-value { font-size: 1.65rem; font-weight: 700; }
+    .kpi-sub { color: var(--muted); font-size: 0.74rem; margin-top: 2px; }
+    .badges { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+    .split { display: grid; grid-template-columns: 1.65fr 1fr; gap: 16px; }
+    @media (max-width: 1020px) { .split { grid-template-columns: 1fr; } }
 
     .section-head {
       display: flex; justify-content: space-between; align-items: center;
       margin-bottom: 12px; gap: 10px; flex-wrap: wrap;
     }
-    .section-head h2 { margin: 0; font-size: 1rem; }
-    select, textarea {
+    .section-head h2 { margin: 0; font-size: 0.98rem; }
+    input[type="text"], select, textarea {
       background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
-      border-radius: 8px; padding: 8px 10px; font-family: inherit; font-size: 0.85rem;
+      border-radius: 8px; padding: 7px 10px; font-family: inherit; font-size: 0.84rem;
     }
-    textarea { width: 100%; min-height: 76px; resize: vertical; }
-    table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
+    textarea { width: 100%; min-height: 74px; resize: vertical; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.83rem; }
     th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
-    th { color: var(--muted); font-weight: 600; font-size: 0.78rem; }
-    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.78rem; }
+    th { color: var(--muted); font-weight: 600; font-size: 0.76rem; }
+    tbody tr.clickable { cursor: pointer; }
+    tbody tr.clickable:hover { background: rgba(59,130,246,.08); }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.76rem; }
     .muted { color: var(--muted); }
-    .log-list { max-height: 320px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+
+    .dropzone {
+      border: 2px dashed var(--border); border-radius: 10px; padding: 18px;
+      text-align: center; background: rgba(25,34,61,.45); transition: border-color .15s;
+    }
+    .dropzone.dragover { border-color: var(--blue); background: rgba(59,130,246,.12); }
+    .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+    @media (max-width: 640px) { .form-row { grid-template-columns: 1fr; } }
+
+    .log-list { max-height: 360px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
     .log-item {
       padding: 8px 10px; border-radius: 8px; background: var(--panel-2);
       border-left: 3px solid var(--blue); font-size: 0.8rem;
     }
     .log-item.WARNING { border-left-color: var(--amber); }
     .log-item.ERROR { border-left-color: var(--red); }
-    pre.seo-out {
-      margin-top: 10px; padding: 10px; border-radius: 8px; background: #090d1a;
-      border: 1px solid var(--border); overflow-x: auto; font-size: 0.78rem;
-      max-height: 260px; white-space: pre-wrap;
+
+    pre.json-box {
+      margin-top: 10px; padding: 10px; border-radius: 8px; background: #070b15;
+      border: 1px solid var(--border); overflow-x: auto; font-size: 0.77rem;
+      max-height: 280px; white-space: pre-wrap;
     }
     a { color: #93c5fd; text-decoration: none; }
     a:hover { text-decoration: underline; }
+
+    .bar-track {
+      height: 8px; border-radius: 999px; background: var(--panel-2); overflow: hidden;
+      display: flex; margin-top: 8px;
+    }
+    .bar-seg { height: 100%; transition: width .3s; }
+
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(0,0,0,.68); display: none;
+      align-items: center; justify-content: center; padding: 20px; z-index: 60;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      width: 100%; max-width: 680px; max-height: 85vh; overflow-y: auto;
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 14px; padding: 20px;
+    }
     .toast {
       position: fixed; right: 20px; bottom: 20px; padding: 10px 16px;
       border-radius: 10px; background: var(--panel-2); border: 1px solid var(--blue);
-      color: var(--text); font-size: 0.85rem; display: none; z-index: 50;
+      color: var(--text); font-size: 0.84rem; display: none; z-index: 80;
     }
   </style>
 </head>
 <body>
   <header>
     <div class="brand">
+      <span id="live-dot" class="pulse"></span>
       <h1>News Video Publisher</h1>
       <span id="pill-state" class="pill">Loading...</span>
       <span id="pill-mode" class="pill">DRY_RUN</span>
+      <span id="last-sync" class="muted mono"></span>
     </div>
     <div class="controls">
-      <button id="btn-scan" class="primary">Scan Inbox Now</button>
+      <button id="btn-scan" class="primary">Scan Inbox</button>
+      <button id="btn-backup">Backup DB → R2</button>
       <button id="btn-pause" class="danger">Pause (Kill Switch)</button>
       <button id="btn-resume" class="success">Resume</button>
     </div>
@@ -126,79 +174,215 @@
     <div id="conn-badges" class="badges"></div>
 
     <div class="grid-kpi">
-      <div class="card"><div class="kpi-label">Total Jobs</div><div id="kpi-total" class="kpi-value">0</div></div>
-      <div class="card"><div class="kpi-label">Completed</div><div id="kpi-completed" class="kpi-value" style="color:var(--green)">0</div></div>
-      <div class="card"><div class="kpi-label">Pending / Active</div><div id="kpi-active" class="kpi-value" style="color:var(--blue)">0</div></div>
-      <div class="card"><div class="kpi-label">Failed / Quarantined</div><div id="kpi-failed" class="kpi-value" style="color:var(--red)">0</div></div>
-      <div class="card"><div class="kpi-label">Files in Inbox</div><div id="kpi-inbox" class="kpi-value" style="color:var(--amber)">0</div></div>
+      <div class="card">
+        <div class="kpi-label">Total Jobs</div>
+        <div id="kpi-total" class="kpi-value">0</div>
+        <div id="kpi-bar" class="bar-track"></div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Completed</div>
+        <div id="kpi-completed" class="kpi-value" style="color:var(--green)">0</div>
+        <div class="kpi-sub">Published / Verified</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Active / Pending</div>
+        <div id="kpi-active" class="kpi-value" style="color:var(--blue)">0</div>
+        <div id="kpi-proc-sub" class="kpi-sub">Processing: 0</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Failed / Quarantined</div>
+        <div id="kpi-failed" class="kpi-value" style="color:var(--red)">0</div>
+        <div id="kpi-quar-sub" class="kpi-sub">Quarantine files: 0</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Inbox &amp; Disk Health</div>
+        <div id="kpi-disk" class="kpi-value" style="color:var(--amber)">-</div>
+        <div id="kpi-inbox-sub" class="kpi-sub">Inbox: 0 files</div>
+      </div>
     </div>
 
-    <div class="split">
-      <section class="card">
-        <div class="section-head">
-          <h2>Live Video Queue &amp; Uploads</h2>
-          <select id="status-filter">
-            <option value="all">All Statuses</option>
-            <option value="completed">Completed</option>
-            <option value="pending">Pending</option>
-            <option value="uploading">Uploading</option>
-            <option value="failed">Failed</option>
-            <option value="partial_failed">Partial Failed</option>
-            <option value="quarantined">Quarantined</option>
-          </select>
-        </div>
-        <div style="overflow-x:auto">
-          <table>
-            <thead>
-              <tr>
-                <th>Video / Title</th>
-                <th>Status</th>
-                <th>Platforms</th>
-                <th>Size / Hash</th>
-              </tr>
-            </thead>
-            <tbody id="jobs-tbody">
-              <tr><td colspan="4" class="muted">Loading jobs...</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="tab-queue">Live Queue &amp; Upload</button>
+      <button class="tab-btn" data-tab="tab-seo">AI SEO Lab</button>
+      <button class="tab-btn" data-tab="tab-ops">Backups, Quarantine &amp; Mode</button>
+      <button class="tab-btn" data-tab="tab-logs">Audit Logs</button>
+    </div>
 
-      <div style="display:flex; flex-direction:column; gap:16px;">
+    <!-- TAB 1: QUEUE & DIRECT UPLOAD -->
+    <div id="tab-queue" class="tab-panel active">
+      <div class="split">
         <section class="card">
           <div class="section-head">
-            <h2>Live AI SEO Tester</h2>
-            <span id="ai-model-label" class="muted mono"></span>
+            <h2>Live Video Queue (Click any row to inspect SEO)</h2>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <input id="search-input" type="text" placeholder="Search title or bundle..." />
+              <select id="status-filter">
+                <option value="all">All Statuses</option>
+                <option value="completed">Completed</option>
+                <option value="pending">Pending</option>
+                <option value="uploading">Uploading</option>
+                <option value="failed">Failed</option>
+                <option value="partial_failed">Partial Failed</option>
+                <option value="quarantined">Quarantined</option>
+              </select>
+            </div>
           </div>
-          <textarea id="seo-input" placeholder="এডিটরের বাংলা বা ইংরেজি নিউজ নোট লিখুন..."></textarea>
-          <div style="margin-top:8px; display:flex; justify-content:flex-end;">
-            <button id="btn-seo-test" class="primary">Generate SEO Preview</button>
+          <div style="overflow-x:auto">
+            <table>
+              <thead>
+                <tr>
+                  <th>Video / AI Title</th>
+                  <th>Status</th>
+                  <th>Platforms</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="jobs-tbody">
+                <tr><td colspan="4" class="muted">Loading jobs...</td></tr>
+              </tbody>
+            </table>
           </div>
-          <pre id="seo-output" class="seo-out" style="display:none;"></pre>
         </section>
 
         <section class="card">
           <div class="section-head">
-            <h2>Security &amp; Audit Logs</h2>
-            <span class="muted" style="font-size:0.75rem">Auto-refresh: 3s</span>
+            <h2>Direct Editor Upload → Inbox</h2>
+            <span class="muted mono">.mp4 / .mov / .mkv</span>
           </div>
-          <div id="log-list" class="log-list">
-            <div class="muted">Loading audit logs...</div>
+          <form id="upload-form">
+            <div id="dropzone" class="dropzone">
+              <div style="font-weight:600; margin-bottom:6px;">Drag &amp; Drop Video Here</div>
+              <div id="drop-label" class="muted" style="font-size:0.8rem;">or choose a video file below</div>
+              <input id="video-file" type="file" accept=".mp4,.mov,.mkv" style="margin-top:10px; max-width:100%;" required />
+            </div>
+            <div style="margin-top:10px;">
+              <label class="kpi-label" for="upload-note">Editor Title / News Note (used for AI SEO)</label>
+              <textarea id="upload-note" placeholder="যেমন: ঢাকায় আজ নতুন মেট্রোরেল স্টেশন উদ্বোধন করেছেন সংশ্লিষ্ট কর্মকর্তারা।"></textarea>
+            </div>
+            <div style="margin-top:8px;">
+              <label class="kpi-label" for="thumb-file">Optional Thumbnail (.jpg / .png / .webp)</label>
+              <input id="thumb-file" type="file" accept=".jpg,.jpeg,.png,.webp" style="display:block; margin-top:4px; max-width:100%;" />
+            </div>
+            <div style="margin-top:12px; display:flex; justify-content:flex-end;">
+              <button type="submit" id="btn-upload-submit" class="primary">Upload &amp; Enqueue</button>
+            </div>
+          </form>
+        </section>
+      </div>
+    </div>
+
+    <!-- TAB 2: AI SEO LAB -->
+    <div id="tab-seo" class="tab-panel">
+      <section class="card">
+        <div class="section-head">
+          <h2>Live AI SEO Lab (Fact-Locked Newsroom Guardrail)</h2>
+          <span id="ai-model-label" class="muted mono"></span>
+        </div>
+        <textarea id="seo-input" placeholder="এডিটরের বাংলা বা ইংরেজি নিউজ নোট লিখুন..."></textarea>
+        <div style="margin-top:10px; display:flex; justify-content:flex-end;">
+          <button id="btn-seo-test" class="primary">Generate Full SEO JSON</button>
+        </div>
+        <pre id="seo-output" class="json-box" style="display:none;"></pre>
+      </section>
+    </div>
+
+    <!-- TAB 3: BACKUPS, QUARANTINE & MODE -->
+    <div id="tab-ops" class="tab-panel">
+      <div class="split">
+        <div style="display:flex; flex-direction:column; gap:16px;">
+          <section class="card">
+            <div class="section-head">
+              <h2>Publishing Mode &amp; Safety Controls</h2>
+              <span class="muted" style="font-size:0.78rem;">Applies immediately to next job</span>
+            </div>
+            <div class="form-row">
+              <div>
+                <label class="kpi-label" for="mode-dry-run">Pipeline Mode</label>
+                <select id="mode-dry-run" style="width:100%; margin-top:4px;">
+                  <option value="true">DRY_RUN (Safe Simulation)</option>
+                  <option value="false">LIVE (Real Platform Uploads)</option>
+                </select>
+              </div>
+              <div>
+                <label class="kpi-label" for="mode-privacy">YouTube Privacy</label>
+                <select id="mode-privacy" style="width:100%; margin-top:4px;">
+                  <option value="unlisted">unlisted (Recommended for testing)</option>
+                  <option value="private">private</option>
+                  <option value="public">public (Live Channel)</option>
+                </select>
+              </div>
+            </div>
+            <div style="margin-top:12px; display:flex; justify-content:flex-end;">
+              <button id="btn-save-mode" class="primary">Save Mode to .env</button>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="section-head">
+              <h2>Quarantine Manager (Blocked / Suspicious Files)</h2>
+              <button id="btn-refresh-quar" class="sm">Refresh</button>
+            </div>
+            <div id="quarantine-list" class="log-list">
+              <div class="muted">No quarantined files.</div>
+            </div>
+          </section>
+        </div>
+
+        <section class="card">
+          <div class="section-head">
+            <h2>PostgreSQL → Cloudflare R2 Backups</h2>
+            <button id="btn-backup-2" class="primary sm">Run Backup Now</button>
+          </div>
+          <div id="backups-list" class="log-list">
+            <div class="muted">Loading backups...</div>
           </div>
         </section>
       </div>
     </div>
+
+    <!-- TAB 4: AUDIT LOGS -->
+    <div id="tab-logs" class="tab-panel">
+      <section class="card">
+        <div class="section-head">
+          <h2>Security &amp; Operations Audit Trail</h2>
+          <span class="muted" style="font-size:0.78rem;">Auto-refresh: 3s</span>
+        </div>
+        <div id="log-list" class="log-list" style="max-height:520px;">
+          <div class="muted">Loading audit logs...</div>
+        </div>
+      </section>
+    </div>
   </main>
+
+  <!-- JOB INSPECTOR MODAL -->
+  <div id="job-modal" class="modal-backdrop">
+    <div class="modal">
+      <div class="section-head">
+        <h2 id="modal-title">Job Details</h2>
+        <button id="modal-close" class="sm">Close</button>
+      </div>
+      <div id="modal-meta" class="muted mono" style="margin-bottom:10px;"></div>
+      <div class="kpi-label">Editor Raw Note</div>
+      <pre id="modal-note" class="json-box"></pre>
+      <div class="kpi-label" style="margin-top:10px;">AI SEO Payload</div>
+      <pre id="modal-seo" class="json-box"></pre>
+      <div class="kpi-label" style="margin-top:10px;">Platform Upload Results</div>
+      <pre id="modal-uploads" class="json-box"></pre>
+    </div>
+  </div>
 
   <div id="toast" class="toast"></div>
 
   <script>
+    let latestJobs = [];
+    let modeSynced = false;
+
     function showToast(msg) {
       const el = document.getElementById("toast");
       el.textContent = msg;
       el.style.display = "block";
       clearTimeout(window._toastTimer);
-      window._toastTimer = setTimeout(() => { el.style.display = "none"; }, 3500);
+      window._toastTimer = setTimeout(() => { el.style.display = "none"; }, 3800);
     }
 
     function makePill(text, cls) {
@@ -208,58 +392,60 @@
       return span;
     }
 
-    async function refreshOverview() {
-      const res = await fetch("/api/overview");
-      if (!res.ok) return;
-      const d = await res.json();
+    // Tabs
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.onclick = () => {
+        document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+        document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
+        btn.classList.add("active");
+        document.getElementById(btn.dataset.tab).classList.add("active");
+      };
+    });
 
-      const stateEl = document.getElementById("pill-state");
-      stateEl.textContent = "Queue: " + d.redis_state;
-      stateEl.className = "pill " + (d.redis_state === "RUNNING" ? "ok" : d.redis_state === "PAUSED" ? "warn" : "err");
-
-      const modeEl = document.getElementById("pill-mode");
-      modeEl.textContent = d.dry_run ? "DRY_RUN (Safe)" : "LIVE (" + d.youtube_privacy + ")";
-      modeEl.className = "pill " + (d.dry_run ? "warn" : "ok");
-
-      document.getElementById("ai-model-label").textContent = d.ai_provider + " / " + d.ai_model;
-
-      const c = d.counts || {};
-      document.getElementById("kpi-total").textContent = d.total_jobs ?? 0;
-      document.getElementById("kpi-completed").textContent = c.completed ?? 0;
-      document.getElementById("kpi-active").textContent = (c.pending || 0) + (c.seo_processing || 0) + (c.uploading || 0) + (c.ready || 0);
-      document.getElementById("kpi-failed").textContent = (c.failed || 0) + (c.partial_failed || 0) + (c.quarantined || 0);
-      document.getElementById("kpi-inbox").textContent = d.inbox_files ?? 0;
-
-      const badges = document.getElementById("conn-badges");
-      badges.textContent = "";
-      badges.appendChild(makePill("PostgreSQL: " + (d.db_ok ? "OK" : "DOWN"), d.db_ok ? "ok" : "err"));
-      const conns = d.connections || {};
-      for (const [key, ok] of Object.entries(conns)) {
-        badges.appendChild(makePill(key.toUpperCase() + ": " + (ok ? "Connected" : "Not Set"), ok ? "ok" : ""));
-      }
+    function openJobModal(job) {
+      document.getElementById("modal-title").textContent = job.title;
+      document.getElementById("modal-meta").textContent =
+        "ID: " + job.id + " | SHA256: " + job.sha256 + " | Retries: " + job.retry_count;
+      document.getElementById("modal-note").textContent = job.editor_raw_text || "(empty)";
+      document.getElementById("modal-seo").textContent = JSON.stringify(job.seo_payload || {}, null, 2);
+      document.getElementById("modal-uploads").textContent = JSON.stringify(job.uploads || [], null, 2);
+      document.getElementById("job-modal").classList.add("open");
     }
 
-    async function refreshJobs() {
-      const filter = document.getElementById("status-filter").value;
-      const res = await fetch("/api/jobs?status=" + encodeURIComponent(filter));
-      if (!res.ok) return;
-      const data = await res.json();
+    document.getElementById("modal-close").onclick = () => {
+      document.getElementById("job-modal").classList.remove("open");
+    };
+    document.getElementById("job-modal").onclick = (e) => {
+      if (e.target.id === "job-modal") document.getElementById("job-modal").classList.remove("open");
+    };
+
+    function renderJobsTable() {
+      const q = document.getElementById("search-input").value.trim().toLowerCase();
       const tbody = document.getElementById("jobs-tbody");
       tbody.textContent = "";
 
-      if (!data.items || data.items.length === 0) {
+      const filtered = latestJobs.filter((j) =>
+        !q || j.title.toLowerCase().includes(q) || j.bundle_name.toLowerCase().includes(q)
+      );
+
+      if (!filtered.length) {
         const tr = document.createElement("tr");
         const td = document.createElement("td");
         td.colSpan = 4;
         td.className = "muted";
-        td.textContent = "No jobs yet. Drop a video + .txt note into data/inbox/ to start.";
+        td.textContent = "No matching jobs. Upload a video on the right or drop into data/inbox/.";
         tr.appendChild(td);
         tbody.appendChild(tr);
         return;
       }
 
-      for (const item of data.items) {
+      for (const item of filtered) {
         const tr = document.createElement("tr");
+        tr.className = "clickable";
+        tr.onclick = (e) => {
+          if (e.target.tagName === "BUTTON" || e.target.tagName === "A") return;
+          openJobModal(item);
+        };
 
         const tdTitle = document.createElement("td");
         const strong = document.createElement("div");
@@ -267,12 +453,13 @@
         strong.textContent = item.title;
         const sub = document.createElement("div");
         sub.className = "muted mono";
-        sub.textContent = item.bundle_name + " • " + item.playlist_key;
+        sub.textContent = item.bundle_name + " • " + item.file_size_mb + " MB • " + item.playlist_key;
         tdTitle.appendChild(strong);
         tdTitle.appendChild(sub);
 
         const tdStatus = document.createElement("td");
-        const cls = item.status === "completed" ? "ok" : (item.status === "failed" || item.status === "quarantined") ? "err" : "warn";
+        const cls = item.status === "completed" ? "ok" :
+          (item.status === "failed" || item.status === "quarantined") ? "err" : "warn";
         tdStatus.appendChild(makePill(item.status, cls));
 
         const tdPlat = document.createElement("td");
@@ -296,25 +483,117 @@
           tdPlat.className = "muted";
         }
 
-        const tdMeta = document.createElement("td");
-        tdMeta.className = "mono muted";
-        tdMeta.textContent = item.file_size_mb + " MB / " + item.sha256_short;
+        const tdAct = document.createElement("td");
+        if (item.status === "failed" || item.status === "partial_failed") {
+          const btn = document.createElement("button");
+          btn.className = "sm primary";
+          btn.textContent = "Retry";
+          btn.onclick = async () => {
+            await fetch("/api/jobs/" + encodeURIComponent(item.id) + "/retry", { method: "POST" });
+            showToast("Re-queued " + item.bundle_name);
+            refreshAll();
+          };
+          tdAct.appendChild(btn);
+        } else {
+          const btn = document.createElement("button");
+          btn.className = "sm";
+          btn.textContent = "Inspect";
+          btn.onclick = () => openJobModal(item);
+          tdAct.appendChild(btn);
+        }
 
         tr.appendChild(tdTitle);
         tr.appendChild(tdStatus);
         tr.appendChild(tdPlat);
-        tr.appendChild(tdMeta);
+        tr.appendChild(tdAct);
         tbody.appendChild(tr);
       }
     }
 
+    async function refreshOverview() {
+      const res = await fetch("/api/overview");
+      if (!res.ok) return;
+      const d = await res.json();
+
+      document.getElementById("last-sync").textContent = "Synced " + new Date().toLocaleTimeString();
+
+      const stateEl = document.getElementById("pill-state");
+      stateEl.textContent = "Queue: " + d.redis_state;
+      stateEl.className = "pill " + (d.redis_state === "RUNNING" ? "ok" : d.redis_state === "PAUSED" ? "warn" : "err");
+
+      const modeEl = document.getElementById("pill-mode");
+      modeEl.textContent = d.dry_run ? "DRY_RUN (Safe)" : "LIVE (" + d.youtube_privacy + ")";
+      modeEl.className = "pill " + (d.dry_run ? "warn" : "ok");
+
+      if (!modeSynced) {
+        document.getElementById("mode-dry-run").value = d.dry_run ? "true" : "false";
+        document.getElementById("mode-privacy").value = d.youtube_privacy || "unlisted";
+        modeSynced = true;
+      }
+
+      document.getElementById("ai-model-label").textContent = d.ai_provider + " / " + d.ai_model;
+
+      const c = d.counts || {};
+      const total = d.total_jobs || 0;
+      const completed = c.completed || 0;
+      const active = (c.pending || 0) + (c.seo_processing || 0) + (c.uploading || 0) + (c.ready || 0);
+      const failed = (c.failed || 0) + (c.partial_failed || 0) + (c.quarantined || 0);
+
+      document.getElementById("kpi-total").textContent = total;
+      document.getElementById("kpi-completed").textContent = completed;
+      document.getElementById("kpi-active").textContent = active;
+      document.getElementById("kpi-failed").textContent = failed;
+
+      const f = d.folders || {};
+      document.getElementById("kpi-proc-sub").textContent = "Processing folder: " + (f.processing || 0);
+      document.getElementById("kpi-quar-sub").textContent = "Quarantine files: " + (f.quarantine || 0);
+      document.getElementById("kpi-disk").textContent = (d.disk ? d.disk.free_gb + " GB" : "-");
+      document.getElementById("kpi-inbox-sub").textContent =
+        "Inbox: " + (f.inbox || 0) + " • Disk used: " + (d.disk ? d.disk.used_pct + "%" : "-");
+
+      const bar = document.getElementById("kpi-bar");
+      bar.textContent = "";
+      if (total > 0) {
+        const segs = [
+          [completed / total, "var(--green)"],
+          [active / total, "var(--blue)"],
+          [failed / total, "var(--red)"],
+        ];
+        for (const [ratio, color] of segs) {
+          if (ratio > 0) {
+            const s = document.createElement("div");
+            s.className = "bar-seg";
+            s.style.width = (ratio * 100) + "%";
+            s.style.background = color;
+            bar.appendChild(s);
+          }
+        }
+      }
+
+      const badges = document.getElementById("conn-badges");
+      badges.textContent = "";
+      badges.appendChild(makePill("PostgreSQL: " + (d.db_ok ? "OK" : "DOWN"), d.db_ok ? "ok" : "err"));
+      for (const [key, ok] of Object.entries(d.connections || {})) {
+        badges.appendChild(makePill(key.toUpperCase() + ": " + (ok ? "Connected" : "Not Set"), ok ? "ok" : ""));
+      }
+    }
+
+    async function refreshJobs() {
+      const filter = document.getElementById("status-filter").value;
+      const res = await fetch("/api/jobs?status=" + encodeURIComponent(filter));
+      if (!res.ok) return;
+      const data = await res.json();
+      latestJobs = data.items || [];
+      renderJobsTable();
+    }
+
     async function refreshLogs() {
-      const res = await fetch("/api/logs?limit=25");
+      const res = await fetch("/api/logs?limit=40");
       if (!res.ok) return;
       const data = await res.json();
       const box = document.getElementById("log-list");
       box.textContent = "";
-      if (!data.items || data.items.length === 0) {
+      if (!data.items || !data.items.length) {
         const empty = document.createElement("div");
         empty.className = "muted";
         empty.textContent = "No audit events recorded yet.";
@@ -335,13 +614,143 @@
       }
     }
 
+    async function refreshOps() {
+      const [qRes, bRes] = await Promise.all([fetch("/api/quarantine"), fetch("/api/backups")]);
+      if (qRes.ok) {
+        const qd = await qRes.json();
+        const box = document.getElementById("quarantine-list");
+        box.textContent = "";
+        if (!qd.items || !qd.items.length) {
+          const d = document.createElement("div");
+          d.className = "muted";
+          d.textContent = "Clean — no quarantined files.";
+          box.appendChild(d);
+        } else {
+          for (const item of qd.items) {
+            const row = document.createElement("div");
+            row.className = "log-item ERROR";
+            row.style.display = "flex";
+            row.style.justifyContent = "space-between";
+            row.style.alignItems = "center";
+            const label = document.createElement("span");
+            label.className = "mono";
+            label.textContent = item.name + " (" + item.size_kb + " KB)";
+            const del = document.createElement("button");
+            del.className = "sm danger";
+            del.textContent = "Delete";
+            del.onclick = async () => {
+              await fetch("/api/quarantine/" + encodeURIComponent(item.name), { method: "DELETE" });
+              showToast("Deleted quarantined file: " + item.name);
+              refreshOps();
+            };
+            row.appendChild(label);
+            row.appendChild(del);
+            box.appendChild(row);
+          }
+        }
+      }
+      if (bRes.ok) {
+        const bd = await bRes.json();
+        const box = document.getElementById("backups-list");
+        box.textContent = "";
+        if (!bd.items || !bd.items.length) {
+          const d = document.createElement("div");
+          d.className = "muted";
+          d.textContent = "No backups found yet.";
+          box.appendChild(d);
+        } else {
+          for (const item of bd.items) {
+            const row = document.createElement("div");
+            row.className = "log-item";
+            row.textContent = item.name + " (" + item.size_kb + " KB)";
+            box.appendChild(row);
+          }
+        }
+      }
+    }
+
     async function refreshAll() {
       try {
-        await Promise.all([refreshOverview(), refreshJobs(), refreshLogs()]);
+        await Promise.all([refreshOverview(), refreshJobs(), refreshLogs(), refreshOps()]);
       } catch (e) {
         console.error(e);
       }
     }
+
+    // Drag-and-drop wiring
+    const dz = document.getElementById("dropzone");
+    const vf = document.getElementById("video-file");
+    dz.ondragover = (e) => { e.preventDefault(); dz.classList.add("dragover"); };
+    dz.ondragleave = () => dz.classList.remove("dragover");
+    dz.ondrop = (e) => {
+      e.preventDefault();
+      dz.classList.remove("dragover");
+      if (e.dataTransfer.files.length) {
+        vf.files = e.dataTransfer.files;
+        document.getElementById("drop-label").textContent = "Selected: " + vf.files[0].name;
+      }
+    };
+    vf.onchange = () => {
+      if (vf.files.length) document.getElementById("drop-label").textContent = "Selected: " + vf.files[0].name;
+    };
+
+    document.getElementById("upload-form").onsubmit = async (e) => {
+      e.preventDefault();
+      if (!vf.files.length) { showToast("Please select a video file."); return; }
+      const btn = document.getElementById("btn-upload-submit");
+      btn.disabled = true;
+      btn.textContent = "Uploading...";
+      try {
+        const fd = new FormData();
+        fd.append("video", vf.files[0]);
+        fd.append("note", document.getElementById("upload-note").value);
+        const tf = document.getElementById("thumb-file");
+        if (tf.files.length) fd.append("thumbnail", tf.files[0]);
+        const res = await fetch("/api/inbox/upload", { method: "POST", body: fd });
+        const data = await res.json();
+        if (!res.ok) {
+          showToast("Rejected: " + (data.detail || "Validation failed"));
+        } else {
+          showToast("Uploaded & Enqueued: " + data.bundle);
+          document.getElementById("upload-form").reset();
+          document.getElementById("drop-label").textContent = "or choose a video file below";
+          refreshAll();
+        }
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Upload & Enqueue";
+      }
+    };
+
+    async function triggerBackup() {
+      showToast("Running PostgreSQL → Cloudflare R2 backup...");
+      const res = await fetch("/api/control/backup", { method: "POST" });
+      if (res.ok) {
+        showToast("Backup completed & uploaded to R2!");
+        refreshAll();
+      } else {
+        const d = await res.json();
+        showToast("Backup error: " + (d.detail || "failed"));
+      }
+    }
+
+    document.getElementById("btn-backup").onclick = triggerBackup;
+    document.getElementById("btn-backup-2").onclick = triggerBackup;
+    document.getElementById("btn-refresh-quar").onclick = refreshOps;
+
+    document.getElementById("btn-save-mode").onclick = async () => {
+      const dryRun = document.getElementById("mode-dry-run").value === "true";
+      const privacy = document.getElementById("mode-privacy").value;
+      const res = await fetch("/api/settings/mode", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ dry_run: dryRun, youtube_privacy_status: privacy }),
+      });
+      if (res.ok) {
+        showToast("Mode updated: " + (dryRun ? "DRY_RUN" : "LIVE (" + privacy + ")"));
+        refreshAll();
+      }
+    };
 
     document.getElementById("btn-pause").onclick = async () => {
       await fetch("/api/control/pause", { method: "POST" });
@@ -360,6 +769,7 @@
       refreshAll();
     };
     document.getElementById("status-filter").onchange = refreshJobs;
+    document.getElementById("search-input").oninput = renderJobsTable;
     document.getElementById("btn-seo-test").onclick = async () => {
       const note = document.getElementById("seo-input").value.trim();
       if (note.length < 3) { showToast("Enter at least 3 characters."); return; }
