@@ -20,6 +20,11 @@ fi
 
 echo "[OK] Backup created: $OUT_FILE"
 
+# Upload offsite backup to Cloudflare R2 if configured
+if [ -x "${ROOT_DIR}/.venv/bin/nvp" ]; then
+  (cd "$ROOT_DIR" && .venv/bin/nvp upload-backup "$OUT_FILE") || echo "[WARN] R2 backup upload skipped or failed."
+fi
+
 # Prune old local backups
 find "$BACKUP_DIR" -name "nvp_db_*.sql.gz" -type f -mtime +"$RETENTION_DAYS" -delete
 echo "[OK] Pruned backups older than ${RETENTION_DAYS} days."

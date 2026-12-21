@@ -86,77 +86,67 @@ def resume() -> None:
 @app.command("enqueue")
 def enqueue() -> None:
     """Validate inbox bundles, save jobs in PostgreSQL, and enqueue to Redis/ARQ."""
+    from publisher.watcher.daemon import enqueue_discovered_bundles
+
     settings = get_settings()
     configure_logging(settings.log_level, settings.log_dir)
-    bundles = discover_ready_bundles(settings)
-    if not bundles:
-        typer.echo("No valid bundles found in inbox.")
+    queued_count, skipped_count = asyncio.run(enqueue_discovered_bundles(settings))
+    typer.echo(f"Enqueued {queued_count} job(s), skipped {skipped_count} duplicate(s).")
+
+
+@app.command("watch")
+def watch(
+    interval: float = typer.Option(3.0, "--interval", help="Inbox poll interval in seconds."),
+) -> None:
+    """Continuously watch inbox and enqueue validated bundles to Redis/ARQ."""
+    from publisher.watcher.daemon import run_watch_loop
+
+    settings = get_settings()
+    configure_logging(settings.log_level, settings.log_dir)
+    asyncio.run(run_watch_loop(settings, poll_interval_seconds=interval))
+
+
+@app.command("telegram-bot")
+def telegram_bot() -> None:
+    """Run the authorized Telegram Kill-Switch admin bot (/pause, /resume, /status)."""
+    from publisher.notifications.telegram_bot import run_telegram_admin_bot
+
+    settings = get_settings()
+    configure_logging(settings.log_level, settings.log_dir)
+    asyncio.run(run_telegram_admin_bot(settings))
+
+
+@app.command("upload-backup")
+def upload_backup(
+    backup_file: str = typer.Argument(..., help="Path to local .sql.gz backup file."),
+) -> None:
+    """Upload a local PostgreSQL backup archive to the Cloudflare R2 backup bucket."""
+    from pathlib import Path
+
+    from publisher.uploaders.r2 import upload_file_to_r2
+
+    settings = get_settings()
+    if not (
+        settings.r2_account_id
+        and settings.r2_backup_bucket
+        and settings.r2_access_key_id
+        and settings.r2_secret_access_key
+    ):
+        typer.echo("[SKIP] R2 backup credentials not configured in .env")
         return
 
-    from arq import create_pool
-    from arq.connections import RedisSettings
-    from sqlalchemy import select
-
-    from publisher.db.models import AuditLog, JobStatus, VideoJob
-    from publisher.db.session import create_session_factory, session_scope
-    from publisher.security.sanitizer import sanitize_editor_text
-
-    async def _run() -> tuple[int, int]:
-        engine = create_engine(settings.database_url)
-        session_factory = create_session_factory(engine)
-        redis_pool = await create_pool(RedisSettings.from_dsn(settings.redis_url))
-        queued = 0
-        skipped = 0
-        try:
-            for bundle in bundles:
-                raw_text = ""
-                if bundle.metadata_file is not None:
-                    raw_text = sanitize_editor_text(
-                        bundle.metadata_file.path.read_text(encoding="utf-8", errors="replace")
-                    )
-
-                async with session_scope(session_factory) as session:
-                    existing = await session.execute(
-                        select(VideoJob.id).where(VideoJob.sha256_hash == bundle.video.sha256)
-                    )
-                    if existing.scalar_one_or_none() is not None:
-                        skipped += 1
-                        continue
-
-                    job = VideoJob(
-                        bundle_name=bundle.stem,
-                        video_path=str(bundle.video.path),
-                        metadata_path=(
-                            str(bundle.metadata_file.path) if bundle.metadata_file else None
-                        ),
-                        thumbnail_path=(
-                            str(bundle.thumbnail_file.path) if bundle.thumbnail_file else None
-                        ),
-                        sha256_hash=bundle.video.sha256,
-                        file_size_bytes=bundle.video.size_bytes,
-                        editor_raw_text=raw_text,
-                        status=JobStatus.PENDING,
-                    )
-                    session.add(job)
-                    await session.flush()
-                    job_id = job.id
-                    session.add(
-                        AuditLog(
-                            event_type="job_enqueued",
-                            job_id=job_id,
-                            message=f"Enqueued bundle {bundle.stem}",
-                        )
-                    )
-
-                await redis_pool.enqueue_job("process_video_job", job_id)
-                queued += 1
-        finally:
-            await redis_pool.close()
-            await engine.dispose()
-        return queued, skipped
-
-    queued_count, skipped_count = asyncio.run(_run())
-    typer.echo(f"Enqueued {queued_count} job(s), skipped {skipped_count} duplicate(s).")
+    path = Path(backup_file).resolve()
+    key = f"postgres/{path.name}"
+    upload_file_to_r2(
+        local_path=path,
+        object_key=key,
+        bucket=settings.r2_backup_bucket,
+        account_id=settings.r2_account_id,
+        access_key_id=settings.r2_access_key_id,
+        secret_access_key=settings.r2_secret_access_key,
+        content_type="application/gzip",
+    )
+    typer.echo(f"[OK] Uploaded backup to r2://{settings.r2_backup_bucket}/{key}")
 
 
 @app.command("test-seo")

@@ -1,0 +1,15 @@
+[Unit]
+Description=News Video Publisher — ARQ Async Upload Worker
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/Documents/HermesAgent/news_video_publisher
+ExecStart=%h/Documents/HermesAgent/news_video_publisher/.venv/bin/arq publisher.queue.worker.WorkerSettings
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=default.target
