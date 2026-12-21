@@ -12,6 +12,7 @@ from sqlalchemy import select
 
 from publisher.ai.seo_engine import generate_seo_metadata
 from publisher.config import Settings, get_settings
+from publisher.dashboard.analytics import set_job_progress
 from publisher.db.models import (
     AuditLog,
     JobStatus,
@@ -90,6 +91,7 @@ async def process_video_job(ctx: dict[str, Any], job_id: str) -> str:
             )
         )
 
+    await set_job_progress(redis, job_id, percent=20, stage="Generating AI SEO")
     seo = await generate_seo_metadata(
         editor_text=job.editor_raw_text,
         fallback_title=job.bundle_name,
@@ -98,6 +100,12 @@ async def process_video_job(ctx: dict[str, Any], job_id: str) -> str:
 
     uploaders = build_active_uploaders(settings)
     target_platforms = [u.platform for u in uploaders]
+    await set_job_progress(
+        redis,
+        job_id,
+        percent=55,
+        stage=f"Uploading to {', '.join(p.value for p in target_platforms)}",
+    )
 
     results = await asyncio.gather(
         *[
@@ -171,6 +179,12 @@ async def process_video_job(ctx: dict[str, Any], job_id: str) -> str:
             message=summary,
         )
 
+    await set_job_progress(
+        redis,
+        job_id,
+        percent=100,
+        stage="Completed" if job.status == JobStatus.COMPLETED else job.status.value,
+    )
     return job.status.value
 
 

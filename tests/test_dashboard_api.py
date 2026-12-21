@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from publisher.config import Settings
+from publisher.dashboard.analytics import mask_secret
 from publisher.dashboard.app import (
     STATIC_INDEX,
     _connection_badges,
@@ -13,12 +14,20 @@ from publisher.dashboard.app import (
 )
 
 
+def test_mask_secret_hides_middle() -> None:
+    assert mask_secret("") == ""
+    assert mask_secret("short") == "••••"
+    assert mask_secret("sk-proj-1234567890abcd") == "sk-p••••abcd"
+
+
 def test_dashboard_html_exists_and_is_safe() -> None:
     html = STATIC_INDEX.read_text(encoding="utf-8")
     assert "News Video Publisher" in html
     assert "innerHTML" not in html  # Enforce XSS-safe DOM rendering
     assert "job-modal" in html
     assert "dropzone" in html
+    assert "api-config-form" in html
+    assert "daily-chart" in html
 
 
 def test_upsert_env_and_count_files(tmp_path: Path) -> None:

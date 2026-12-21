@@ -1,10 +1,11 @@
-"""Security-hardened, local-only FastAPI backend for the dynamic dashboard."""
+"""Security-hardened, local-only FastAPI backend for the production dashboard."""
 
 from __future__ import annotations
 
 import asyncio
 import re
 import shutil
+import tempfile
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -17,10 +18,13 @@ from redis.asyncio import Redis
 from sqlalchemy import desc, func, select
 from sqlalchemy.orm import selectinload
 
-from publisher.ai.seo_engine import generate_seo_metadata
+from publisher.ai.schemas import SEOOutput
+from publisher.ai.seo_engine import ALLOWED_PLAYLIST_KEYS, generate_seo_metadata
 from publisher.config import Settings, get_settings
+from publisher.dashboard.analytics import compute_analytics, get_jobs_progress, mask_secret
 from publisher.db.models import AuditLog, JobStatus, VideoJob
 from publisher.db.session import create_engine, create_session_factory, session_scope
+from publisher.notifications.telegram import send_telegram_alert
 from publisher.queue.worker import KILL_SWITCH_KEY
 from publisher.security.sanitizer import sanitize_editor_text
 from publisher.security.validator import (
@@ -30,6 +34,7 @@ from publisher.security.validator import (
     ensure_within_directory,
     validate_incoming_file,
 )
+from publisher.uploaders.r2 import delete_object_from_r2, upload_file_to_r2
 from publisher.watcher.daemon import enqueue_discovered_bundles
 
 STATIC_INDEX = Path(__file__).parent / "static" / "index.html"
@@ -41,9 +46,40 @@ class SEOTestRequest(BaseModel):
     note: str = Field(min_length=3, max_length=4000)
 
 
+class SEOEditRequest(BaseModel):
+    title: str = Field(min_length=5, max_length=100)
+    description: str = Field(min_length=10, max_length=4000)
+    tags: list[str] = Field(default_factory=list, max_length=25)
+    hashtags: list[str] = Field(default_factory=list, max_length=15)
+    playlist_key: str = Field(default="general_news", max_length=64)
+    facebook_caption: str = Field(min_length=5, max_length=2000)
+    short_caption: str = Field(min_length=5, max_length=280)
+    retry_now: bool = False
+
+
 class ModeUpdateRequest(BaseModel):
     dry_run: bool
     youtube_privacy_status: Literal["private", "unlisted", "public"] = "unlisted"
+
+
+class CredentialsUpdateRequest(BaseModel):
+    ai_provider: Literal["gemini", "openai", "disabled"] | None = None
+    ai_model: str | None = None
+    ai_api_key: str | None = None
+    youtube_privacy_status: Literal["private", "unlisted", "public"] | None = None
+    facebook_page_id: str | None = None
+    facebook_page_access_token: str | None = None
+    r2_account_id: str | None = None
+    r2_bucket: str | None = None
+    r2_backup_bucket: str | None = None
+    r2_access_key_id: str | None = None
+    r2_secret_access_key: str | None = None
+    telegram_bot_token: str | None = None
+    telegram_admin_chat_id: str | None = None
+    tiktok_access_token: str | None = None
+    x_api_key: str | None = None
+    max_video_size_mb: int | None = Field(default=None, ge=1, le=20480)
+    max_daily_uploads: int | None = Field(default=None, ge=1, le=10000)
 
 
 def _upsert_env_file(env_path: Path, updates: dict[str, str]) -> None:
@@ -51,8 +87,10 @@ def _upsert_env_file(env_path: Path, updates: dict[str, str]) -> None:
         return
     content = env_path.read_text(encoding="utf-8")
     for key, value in updates.items():
+        # Prevent newline injection into .env
+        safe_val = value.replace("\r", "").replace("\n", "").strip()
         pattern = re.compile(rf"^{re.escape(key)}=.*$", re.MULTILINE)
-        line = f"{key}={value}"
+        line = f"{key}={safe_val}"
         if pattern.search(content):
             content = pattern.sub(line, content, count=1)
         else:
@@ -161,7 +199,21 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
             "connections": _connection_badges(settings),
             "counts": counts,
             "total_jobs": sum(counts.values()),
+            "playlist_keys": list(ALLOWED_PLAYLIST_KEYS),
         }
+
+    @app.get("/api/analytics")
+    async def api_analytics() -> dict[str, Any]:
+        settings = _cfg()
+        engine = create_engine(settings.database_url)
+        try:
+            factory = create_session_factory(engine)
+            async with session_scope(factory) as session:
+                data = await compute_analytics(session)
+        finally:
+            await engine.dispose()
+        data["max_daily_uploads"] = settings.max_daily_uploads
+        return data
 
     @app.get("/api/jobs")
     async def api_jobs(
@@ -186,6 +238,7 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
                         raise HTTPException(status_code=400, detail="Invalid status filter") from exc
 
                 jobs = (await session.execute(stmt)).scalars().all()
+                progress_map = await get_jobs_progress(settings.redis_url, [j.id for j in jobs])
                 items = [
                     {
                         "id": j.id,
@@ -195,12 +248,19 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
                         "sha256_short": j.sha256_hash[:12],
                         "file_size_mb": round(j.file_size_bytes / (1024 * 1024), 2),
                         "title": (j.seo_payload or {}).get("title") or j.bundle_name,
-                        "playlist_key": (j.seo_payload or {}).get("playlist_key") or "-",
+                        "playlist_key": (j.seo_payload or {}).get("playlist_key") or "general_news",
                         "editor_raw_text": j.editor_raw_text,
                         "seo_payload": j.seo_payload,
                         "retry_count": j.retry_count,
                         "error_message": j.error_message,
                         "created_at": j.created_at.isoformat(),
+                        "progress": progress_map.get(
+                            j.id,
+                            {
+                                "percent": 100 if j.status == JobStatus.COMPLETED else 0,
+                                "stage": j.status.value,
+                            },
+                        ),
                         "uploads": [
                             {
                                 "platform": u.platform.value,
@@ -218,6 +278,79 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
         finally:
             await engine.dispose()
         return {"items": items}
+
+    @app.patch("/api/jobs/{job_id}/seo")
+    async def api_edit_job_seo(job_id: str, body: SEOEditRequest) -> dict[str, Any]:
+        """Edit a job's SEO metadata (validated through strict SEOOutput schema)."""
+        settings = _cfg()
+        validated = SEOOutput(
+            title=body.title,
+            description=body.description,
+            tags=body.tags,
+            hashtags=body.hashtags,
+            playlist_key=(
+                body.playlist_key if body.playlist_key in ALLOWED_PLAYLIST_KEYS else "general_news"
+            ),
+            facebook_caption=body.facebook_caption,
+            short_caption=body.short_caption,
+        )
+        engine = create_engine(settings.database_url)
+        try:
+            factory = create_session_factory(engine)
+            async with session_scope(factory) as session:
+                res = await session.execute(select(VideoJob).where(VideoJob.id == job_id))
+                job = res.scalar_one_or_none()
+                if job is None:
+                    raise HTTPException(status_code=404, detail="Job not found")
+                job.seo_payload = validated.model_dump()
+                if body.retry_now:
+                    job.status = JobStatus.PENDING
+                    job.retry_count += 1
+                    job.error_message = None
+                session.add(
+                    AuditLog(
+                        event_type="job_seo_edited",
+                        job_id=job.id,
+                        actor="dashboard",
+                        message=f"Edited SEO for {job.bundle_name} (retry={body.retry_now})",
+                    )
+                )
+        finally:
+            await engine.dispose()
+
+        if body.retry_now:
+            redis_pool = await create_pool(RedisSettings.from_dsn(settings.redis_url))
+            try:
+                await redis_pool.enqueue_job("process_video_job", job_id)
+            finally:
+                await redis_pool.close()
+
+        return {"ok": True, "job_id": job_id, "seo": validated.model_dump()}
+
+    @app.delete("/api/jobs/{job_id}")
+    async def api_delete_job(job_id: str) -> dict[str, Any]:
+        settings = _cfg()
+        engine = create_engine(settings.database_url)
+        try:
+            factory = create_session_factory(engine)
+            async with session_scope(factory) as session:
+                res = await session.execute(select(VideoJob).where(VideoJob.id == job_id))
+                job = res.scalar_one_or_none()
+                if job is None:
+                    raise HTTPException(status_code=404, detail="Job not found")
+                name = job.bundle_name
+                await session.delete(job)
+                session.add(
+                    AuditLog(
+                        event_type="job_deleted",
+                        severity="WARNING",
+                        actor="dashboard",
+                        message=f"Deleted job record {name} ({job_id})",
+                    )
+                )
+        finally:
+            await engine.dispose()
+        return {"ok": True, "deleted": job_id}
 
     @app.post("/api/jobs/{job_id}/retry")
     async def api_retry_job(job_id: str) -> dict[str, Any]:
@@ -250,6 +383,125 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
         finally:
             await redis_pool.close()
         return {"ok": True, "job_id": job_id}
+
+    @app.get("/api/config/masked")
+    async def api_config_masked() -> dict[str, Any]:
+        """Return non-sensitive settings and masked previews of secrets."""
+        s = _cfg()
+        return {
+            "ai_provider": s.ai_provider,
+            "ai_model": s.ai_model,
+            "ai_api_key_masked": mask_secret(s.ai_api_key),
+            "youtube_privacy_status": s.youtube_privacy_status,
+            "youtube_connected": _connection_badges(s)["youtube"],
+            "facebook_page_id": s.facebook_page_id,
+            "facebook_token_masked": mask_secret(s.facebook_page_access_token),
+            "r2_account_id": s.r2_account_id,
+            "r2_bucket": s.r2_bucket,
+            "r2_backup_bucket": s.r2_backup_bucket,
+            "r2_access_key_masked": mask_secret(s.r2_access_key_id),
+            "r2_secret_key_masked": mask_secret(s.r2_secret_access_key),
+            "telegram_admin_chat_id": s.telegram_admin_chat_id,
+            "telegram_bot_token_masked": mask_secret(s.telegram_bot_token),
+            "tiktok_token_masked": mask_secret(s.tiktok_access_token),
+            "x_api_key_masked": mask_secret(s.x_api_key),
+            "max_video_size_mb": s.max_video_size_mb,
+            "max_daily_uploads": s.max_daily_uploads,
+        }
+
+    @app.post("/api/config/credentials")
+    async def api_update_credentials(body: CredentialsUpdateRequest) -> dict[str, Any]:
+        """Safely update provided API keys and settings in local `.env` (ignores blanks)."""
+        mapping = {
+            "ai_provider": "AI_PROVIDER",
+            "ai_model": "AI_MODEL",
+            "ai_api_key": "AI_API_KEY",
+            "youtube_privacy_status": "YOUTUBE_PRIVACY_STATUS",
+            "facebook_page_id": "FACEBOOK_PAGE_ID",
+            "facebook_page_access_token": "FACEBOOK_PAGE_ACCESS_TOKEN",
+            "r2_account_id": "R2_ACCOUNT_ID",
+            "r2_bucket": "R2_BUCKET",
+            "r2_backup_bucket": "R2_BACKUP_BUCKET",
+            "r2_access_key_id": "R2_ACCESS_KEY_ID",
+            "r2_secret_access_key": "R2_SECRET_ACCESS_KEY",
+            "telegram_bot_token": "TELEGRAM_BOT_TOKEN",
+            "telegram_admin_chat_id": "TELEGRAM_ADMIN_CHAT_ID",
+            "tiktok_access_token": "TIKTOK_ACCESS_TOKEN",
+            "x_api_key": "X_API_KEY",
+            "max_video_size_mb": "MAX_VIDEO_SIZE_MB",
+            "max_daily_uploads": "MAX_DAILY_UPLOADS",
+        }
+        updates: dict[str, str] = {}
+        data = body.model_dump(exclude_none=True)
+        for field_name, env_key in mapping.items():
+            if field_name in data:
+                val = str(data[field_name]).strip()
+                if val:
+                    updates[env_key] = val
+
+        if not updates:
+            return {"ok": True, "updated_keys": []}
+
+        _upsert_env_file(PROJECT_ROOT / ".env", updates)
+
+        settings = _cfg()
+        engine = create_engine(settings.database_url)
+        try:
+            factory = create_session_factory(engine)
+            async with session_scope(factory) as session:
+                session.add(
+                    AuditLog(
+                        event_type="credentials_updated",
+                        severity="WARNING",
+                        actor="dashboard",
+                        message=f"Updated settings keys: {', '.join(sorted(updates.keys()))}",
+                    )
+                )
+        finally:
+            await engine.dispose()
+        return {"ok": True, "updated_keys": sorted(updates.keys())}
+
+    @app.post("/api/config/test-r2")
+    async def api_test_r2() -> dict[str, Any]:
+        settings = _cfg()
+        if not _connection_badges(settings)["r2"]:
+            raise HTTPException(status_code=400, detail="R2 credentials not configured.")
+        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as tmp:
+            tmp.write("dashboard-r2-probe")
+            tmp_path = Path(tmp.name)
+        key = "_healthcheck/dashboard_probe.txt"
+        try:
+            upload_file_to_r2(
+                local_path=tmp_path,
+                object_key=key,
+                bucket=settings.r2_bucket,
+                account_id=settings.r2_account_id,
+                access_key_id=settings.r2_access_key_id,
+                secret_access_key=settings.r2_secret_access_key,
+                content_type="text/plain",
+            )
+            delete_object_from_r2(
+                object_key=key,
+                bucket=settings.r2_bucket,
+                account_id=settings.r2_account_id,
+                access_key_id=settings.r2_access_key_id,
+                secret_access_key=settings.r2_secret_access_key,
+            )
+        finally:
+            tmp_path.unlink(missing_ok=True)
+        return {"ok": True, "bucket": settings.r2_bucket}
+
+    @app.post("/api/config/test-telegram")
+    async def api_test_telegram() -> dict[str, Any]:
+        settings = _cfg()
+        sent = await send_telegram_alert(
+            bot_token=settings.telegram_bot_token,
+            chat_id=settings.telegram_admin_chat_id,
+            message="[News Video Publisher] Test alert from Local Dashboard.",
+        )
+        if not sent:
+            raise HTTPException(status_code=400, detail="Telegram not configured or failed.")
+        return {"ok": True}
 
     @app.post("/api/inbox/upload")
     async def api_inbox_upload(
@@ -318,12 +570,7 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
             for p in sorted(settings.quarantine_dir.iterdir(), reverse=True):
                 if p.is_file() and not p.name.startswith("."):
                     st = p.stat()
-                    items.append(
-                        {
-                            "name": p.name,
-                            "size_kb": round(st.st_size / 1024, 1),
-                        }
-                    )
+                    items.append({"name": p.name, "size_kb": round(st.st_size / 1024, 1)})
         return {"items": items}
 
     @app.delete("/api/quarantine/{filename}")
@@ -372,9 +619,8 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
 
     @app.post("/api/settings/mode")
     async def api_update_mode(body: ModeUpdateRequest) -> dict[str, Any]:
-        env_path = PROJECT_ROOT / ".env"
         _upsert_env_file(
-            env_path,
+            PROJECT_ROOT / ".env",
             {
                 "DRY_RUN": "true" if body.dry_run else "false",
                 "YOUTUBE_PRIVACY_STATUS": body.youtube_privacy_status,
