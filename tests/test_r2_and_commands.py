@@ -4,8 +4,33 @@ from __future__ import annotations
 
 import pytest
 
+from publisher.config import Settings
 from publisher.notifications.telegram_commands import parse_admin_command
+from publisher.queue.worker import r2_staging_enabled
 from publisher.uploaders.r2 import build_r2_endpoint_url
+
+
+def test_r2_staging_toggle_is_opt_in() -> None:
+    s_off = Settings(
+        enable_r2_staging=False,
+        r2_account_id="acc",
+        r2_bucket="bkt",
+        r2_access_key_id="ak",
+        r2_secret_access_key="sk",
+    )
+    assert r2_staging_enabled(s_off) is False
+
+    s_on = Settings(
+        enable_r2_staging=True,
+        r2_account_id="acc",
+        r2_bucket="bkt",
+        r2_access_key_id="ak",
+        r2_secret_access_key="sk",
+    )
+    assert r2_staging_enabled(s_on) is True
+
+    s_missing_keys = Settings(enable_r2_staging=True, r2_account_id="acc", r2_bucket="")
+    assert r2_staging_enabled(s_missing_keys) is False
 
 
 def test_r2_endpoint_url() -> None:

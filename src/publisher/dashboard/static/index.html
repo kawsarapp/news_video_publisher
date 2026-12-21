@@ -434,10 +434,24 @@
 
           <section class="card">
             <div class="section-head">
-              <h2>Cloudflare R2 Storage</h2>
+              <h2>Cloudflare R2 Storage (Optional)</h2>
               <button type="button" id="btn-test-r2" class="sm primary">Test R2</button>
             </div>
             <div class="form-grid">
+              <div>
+                <label class="kpi-label" for="cfg-r2-enable">Use R2 Staging?</label>
+                <select id="cfg-r2-enable">
+                  <option value="false">OFF (Direct Upload Only)</option>
+                  <option value="true">ON (Stage to R2)</option>
+                </select>
+              </div>
+              <div>
+                <label class="kpi-label" for="cfg-r2-autodel">Auto-Delete After Upload</label>
+                <select id="cfg-r2-autodel">
+                  <option value="true">Yes (Stay in 10 GB Free Tier)</option>
+                  <option value="false">No (Keep Archive in R2)</option>
+                </select>
+              </div>
               <div>
                 <label class="kpi-label" for="cfg-r2-acc">Account ID</label>
                 <input id="cfg-r2-acc" type="text" />
@@ -455,9 +469,18 @@
                 <input id="cfg-r2-ak" type="password" placeholder="Leave blank to keep" autocomplete="off" />
               </div>
             </div>
-            <div style="margin-top:8px;">
-              <label class="kpi-label" for="cfg-r2-sk">Secret Access Key <span id="mask-r2-sk" class="mono"></span></label>
-              <input id="cfg-r2-sk" type="password" placeholder="Leave blank to keep" autocomplete="off" />
+            <div class="form-grid" style="margin-top:8px;">
+              <div>
+                <label class="kpi-label" for="cfg-r2-sk">Secret Access Key <span id="mask-r2-sk" class="mono"></span></label>
+                <input id="cfg-r2-sk" type="password" placeholder="Leave blank to keep" autocomplete="off" />
+              </div>
+              <div>
+                <label class="kpi-label" for="cfg-gpu-opt">GPU Fast Optimizer (500MB+)</label>
+                <select id="cfg-gpu-opt">
+                  <option value="false">OFF (Original Quality)</option>
+                  <option value="true">ON (VAAPI/NVENC 5x Faster)</option>
+                </select>
+              </div>
             </div>
           </section>
 
@@ -1060,6 +1083,9 @@
       document.getElementById("cfg-r2-acc").value = c.r2_account_id;
       document.getElementById("cfg-r2-bucket").value = c.r2_bucket;
       document.getElementById("cfg-r2-backup").value = c.r2_backup_bucket;
+      document.getElementById("cfg-r2-enable").value = c.enable_r2_staging ? "true" : "false";
+      document.getElementById("cfg-r2-autodel").value = c.r2_auto_delete_after_upload ? "true" : "false";
+      document.getElementById("cfg-gpu-opt").value = c.enable_gpu_optimize ? "true" : "false";
       document.getElementById("mask-r2-ak").textContent = c.r2_access_key_masked ? "(" + c.r2_access_key_masked + ")" : "";
       document.getElementById("mask-r2-sk").textContent = c.r2_secret_key_masked ? "(" + c.r2_secret_key_masked + ")" : "";
 
@@ -1091,6 +1117,9 @@
         r2_backup_bucket: document.getElementById("cfg-r2-backup").value || null,
         r2_access_key_id: document.getElementById("cfg-r2-ak").value || null,
         r2_secret_access_key: document.getElementById("cfg-r2-sk").value || null,
+        enable_r2_staging: document.getElementById("cfg-r2-enable").value === "true",
+        r2_auto_delete_after_upload: document.getElementById("cfg-r2-autodel").value === "true",
+        enable_gpu_optimize: document.getElementById("cfg-gpu-opt").value === "true",
         telegram_admin_chat_id: document.getElementById("cfg-tg-chat").value || null,
         telegram_bot_token: document.getElementById("cfg-tg-token").value || null,
         tiktok_access_token: document.getElementById("cfg-tiktok").value || null,

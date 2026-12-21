@@ -53,7 +53,9 @@ class Settings(BaseSettings):
     telegram_bot_token: str = ""
     telegram_admin_chat_id: str = ""
 
-    # Cloudflare R2 (optional in Phase 1)
+    # Cloudflare R2 (optional — enable only if user wants R2 staging/backup)
+    enable_r2_staging: bool = False
+    r2_auto_delete_after_upload: bool = True
     r2_account_id: str = ""
     r2_bucket: str = ""
     r2_access_key_id: str = ""

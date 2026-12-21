@@ -78,6 +78,9 @@ class CredentialsUpdateRequest(BaseModel):
     r2_backup_bucket: str | None = None
     r2_access_key_id: str | None = None
     r2_secret_access_key: str | None = None
+    enable_r2_staging: bool | None = None
+    r2_auto_delete_after_upload: bool | None = None
+    enable_gpu_optimize: bool | None = None
     telegram_bot_token: str | None = None
     telegram_admin_chat_id: str | None = None
     tiktok_access_token: str | None = None
@@ -463,6 +466,9 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
             "r2_backup_bucket": s.r2_backup_bucket,
             "r2_access_key_masked": mask_secret(s.r2_access_key_id),
             "r2_secret_key_masked": mask_secret(s.r2_secret_access_key),
+            "enable_r2_staging": s.enable_r2_staging,
+            "r2_auto_delete_after_upload": s.r2_auto_delete_after_upload,
+            "enable_gpu_optimize": s.enable_gpu_optimize,
             "telegram_admin_chat_id": s.telegram_admin_chat_id,
             "telegram_bot_token_masked": mask_secret(s.telegram_bot_token),
             "tiktok_token_masked": mask_secret(s.tiktok_access_token),
@@ -486,6 +492,9 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
             "r2_backup_bucket": "R2_BACKUP_BUCKET",
             "r2_access_key_id": "R2_ACCESS_KEY_ID",
             "r2_secret_access_key": "R2_SECRET_ACCESS_KEY",
+            "enable_r2_staging": "ENABLE_R2_STAGING",
+            "r2_auto_delete_after_upload": "R2_AUTO_DELETE_AFTER_UPLOAD",
+            "enable_gpu_optimize": "ENABLE_GPU_OPTIMIZE",
             "telegram_bot_token": "TELEGRAM_BOT_TOKEN",
             "telegram_admin_chat_id": "TELEGRAM_ADMIN_CHAT_ID",
             "tiktok_access_token": "TIKTOK_ACCESS_TOKEN",
@@ -497,9 +506,13 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
         data = body.model_dump(exclude_none=True)
         for field_name, env_key in mapping.items():
             if field_name in data:
-                val = str(data[field_name]).strip()
-                if val:
-                    updates[env_key] = val
+                raw_val = data[field_name]
+                if isinstance(raw_val, bool):
+                    updates[env_key] = "true" if raw_val else "false"
+                else:
+                    val = str(raw_val).strip()
+                    if val:
+                        updates[env_key] = val
 
         if not updates:
             return {"ok": True, "updated_keys": []}

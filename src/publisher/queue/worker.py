@@ -33,6 +33,7 @@ from publisher.queue.retry_policy import classify_error_for_retry
 from publisher.security.compliance import find_sensitive_keywords
 from publisher.uploaders.base import BaseUploader, DryRunUploader
 from publisher.uploaders.facebook import FacebookUploader
+from publisher.uploaders.r2 import delete_object_from_r2, upload_file_to_r2
 from publisher.uploaders.youtube import YouTubeUploader
 
 logger = structlog.get_logger(__name__)
@@ -44,6 +45,17 @@ async def is_system_paused(redis: Any) -> bool:
     """Return True if the emergency kill switch is active in Redis."""
     value = await redis.get(KILL_SWITCH_KEY)
     return value in (b"1", "1", True)
+
+
+def r2_staging_enabled(settings: Settings) -> bool:
+    """Return True only when user explicitly enabled R2 staging AND provided keys."""
+    return bool(
+        settings.enable_r2_staging
+        and settings.r2_account_id
+        and settings.r2_bucket
+        and settings.r2_access_key_id
+        and settings.r2_secret_access_key
+    )
 
 
 def build_active_uploaders(settings: Settings) -> list[BaseUploader]:
@@ -251,6 +263,26 @@ async def process_video_job(ctx: dict[str, Any], job_id: str) -> str:
             min_size_mb=settings.gpu_optimize_min_mb,
         )
 
+    # Optional Cloudflare R2 staging (runs only if user enabled ENABLE_R2_STAGING=true)
+    r2_staged_key: str | None = None
+    if r2_staging_enabled(settings) and upload_video_path.is_file() and not settings.dry_run:
+        await set_job_progress(redis, job_id, percent=42, stage="Staging to Cloudflare R2")
+        r2_key = f"staging/{job_id}/{upload_video_path.name}"
+        try:
+            await asyncio.to_thread(
+                upload_file_to_r2,
+                local_path=upload_video_path,
+                object_key=r2_key,
+                bucket=settings.r2_bucket,
+                account_id=settings.r2_account_id,
+                access_key_id=settings.r2_access_key_id,
+                secret_access_key=settings.r2_secret_access_key,
+                content_type="video/mp4",
+            )
+            r2_staged_key = r2_key
+        except (OSError, RuntimeError, ValueError) as exc:
+            logger.warning("r2_staging_failed_continuing_direct", job_id=job_id, error=str(exc))
+
     await set_job_progress(redis, job_id, percent=45, stage="Generating AI SEO")
     seo = await generate_seo_metadata(
         editor_text=editor_text,
@@ -345,6 +377,18 @@ async def process_video_job(ctx: dict[str, Any], job_id: str) -> str:
 
         if failures == 0:
             job.status = JobStatus.COMPLETED
+            if r2_staged_key and settings.r2_auto_delete_after_upload:
+                try:
+                    await asyncio.to_thread(
+                        delete_object_from_r2,
+                        object_key=r2_staged_key,
+                        bucket=settings.r2_bucket,
+                        account_id=settings.r2_account_id,
+                        access_key_id=settings.r2_access_key_id,
+                        secret_access_key=settings.r2_secret_access_key,
+                    )
+                except (OSError, RuntimeError, ValueError) as exc:
+                    logger.warning("r2_auto_delete_failed", key=r2_staged_key, error=str(exc))
         elif send_to_dlq and failures == len(uploaders):
             job.status = JobStatus.DLQ
         elif failures < len(uploaders):
