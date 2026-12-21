@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import shutil
+import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -9,9 +11,69 @@ import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from publisher.config import Settings
 from publisher.db.models import AuditLog, JobStatus, VideoJob
+from publisher.uploaders.r2 import upload_file_to_r2
 
 logger = structlog.get_logger(__name__)
+
+
+def run_cross_platform_backup(
+    settings: Settings,
+    project_root: Path,
+    *,
+    retention_days: int = 30,
+) -> dict[str, str | bool]:
+    """Create a compressed PostgreSQL backup & upload to R2 on Windows, Linux, and macOS."""
+    backup_dir = settings.backup_dir
+    if not backup_dir.is_absolute():
+        backup_dir = (project_root / backup_dir).resolve()
+    backup_dir.mkdir(parents=True, exist_ok=True)
+
+    ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    out_file = backup_dir / f"nvp_db_{ts}.sql.gz"
+
+    ddev_bin = shutil.which("ddev")
+    if ddev_bin:
+        proc = subprocess.run(
+            [ddev_bin, "export-db", f"--file={out_file}", "--gzip"],
+            cwd=str(project_root),
+            capture_output=True,
+            text=True,
+            timeout=300,
+            check=False,
+        )
+        if proc.returncode != 0 or not out_file.is_file():
+            raise RuntimeError(
+                f"ddev export-db failed: {(proc.stderr or proc.stdout).strip()[:300]}"
+            )
+    else:
+        raise RuntimeError("ddev binary not found in PATH for cross-platform DB export.")
+
+    r2_uploaded = False
+    if (
+        settings.r2_account_id
+        and settings.r2_backup_bucket
+        and settings.r2_access_key_id
+        and settings.r2_secret_access_key
+    ):
+        upload_file_to_r2(
+            local_path=out_file,
+            object_key=f"postgres/{out_file.name}",
+            bucket=settings.r2_backup_bucket,
+            account_id=settings.r2_account_id,
+            access_key_id=settings.r2_access_key_id,
+            secret_access_key=settings.r2_secret_access_key,
+            content_type="application/gzip",
+        )
+        r2_uploaded = True
+
+    cutoff = datetime.now(UTC).timestamp() - (retention_days * 86400)
+    for old in backup_dir.glob("nvp_db_*.sql.gz"):
+        if old.is_file() and old.stat().st_mtime < cutoff:
+            old.unlink(missing_ok=True)
+
+    return {"file": out_file.name, "r2_uploaded": r2_uploaded}
 
 
 async def cleanup_completed_videos(

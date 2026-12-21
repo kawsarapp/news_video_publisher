@@ -36,7 +36,8 @@ def save_account_secret(secrets_dir: Path, account_id: str, payload: dict[str, A
     acct_dir.mkdir(parents=True, exist_ok=True)
     target = acct_dir / f"{account_id}.json"
     target.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-    os.chmod(target, 0o600)
+    if os.name != "nt":
+        os.chmod(target, 0o600)
     return target
 
 

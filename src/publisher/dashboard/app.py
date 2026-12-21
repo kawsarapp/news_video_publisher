@@ -28,6 +28,7 @@ from publisher.dashboard.auth_routes import build_auth_router
 from publisher.dashboard.sla import compute_editor_sla_report
 from publisher.db.models import AuditLog, JobStatus, VideoJob
 from publisher.db.session import create_engine, create_session_factory, session_scope
+from publisher.maintenance import run_cross_platform_backup
 from publisher.notifications.telegram import send_telegram_alert
 from publisher.queue.worker import KILL_SWITCH_KEY
 from publisher.security.sanitizer import sanitize_editor_text
@@ -689,22 +690,12 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
 
     @app.post("/api/control/backup")
     async def api_trigger_backup() -> dict[str, Any]:
-        script = PROJECT_ROOT / "scripts" / "backup_db.sh"
-        if not script.is_file():
-            raise HTTPException(status_code=404, detail="backup_db.sh not found")
-        proc = await asyncio.create_subprocess_exec(
-            str(script),
-            cwd=str(PROJECT_ROOT),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        stdout, stderr = await proc.communicate()
-        if proc.returncode != 0:
-            raise HTTPException(
-                status_code=500,
-                detail=(stderr or stdout).decode("utf-8", errors="replace")[:400],
-            )
-        return {"ok": True, "output": stdout.decode("utf-8", errors="replace").strip()}
+        settings = _cfg()
+        try:
+            res = await asyncio.to_thread(run_cross_platform_backup, settings, PROJECT_ROOT)
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise HTTPException(status_code=500, detail=str(exc)[:400]) from exc
+        return {"ok": True, **res}
 
     @app.post("/api/settings/mode")
     async def api_update_mode(body: ModeUpdateRequest) -> dict[str, Any]:
