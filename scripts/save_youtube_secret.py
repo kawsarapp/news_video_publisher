@@ -8,7 +8,7 @@ import json
 import os
 from pathlib import Path
 
-DEFAULT_CLIENT_ID = "1031718039200-490h448nod7c8f6gigohpkk655dtntkm.apps.googleusercontent.com"
+DEFAULT_CLIENT_ID = ""
 DEFAULT_PROJECT_ID = "news-video-publisher"
 
 
@@ -16,7 +16,10 @@ def main() -> None:
     target = Path("./secrets/youtube_client_secret.json")
     target.parent.mkdir(parents=True, exist_ok=True)
 
-    client_id = input(f"Client ID [{DEFAULT_CLIENT_ID}]: ").strip() or DEFAULT_CLIENT_ID
+    prompt = f"Client ID [{DEFAULT_CLIENT_ID}]: " if DEFAULT_CLIENT_ID else "Paste Google OAuth Client ID: "
+    client_id = input(prompt).strip() or DEFAULT_CLIENT_ID
+    if not client_id:
+        raise SystemExit("[ERROR] Client ID cannot be empty.")
     client_secret = getpass.getpass("Paste Client Secret (input hidden): ").strip()
     if not client_secret:
         raise SystemExit("[ERROR] Client Secret cannot be empty.")

@@ -17,7 +17,7 @@ logger = structlog.get_logger(__name__)
 
 
 def detect_hardware_encoder() -> str:
-    """Detect best available hardware H.264 encoder on this machine."""
+    """Detect best available hardware H.264 encoder on Linux, WSL2, or Windows."""
     if shutil.which("nvidia-smi"):
         return "h264_nvenc"
     if Path("/dev/dri/renderD128").exists():
