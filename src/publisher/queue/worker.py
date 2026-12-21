@@ -91,6 +91,7 @@ def build_uploaders_from_accounts(
     settings: Settings,
     *,
     route_tag: str = "all",
+    on_progress: Any = None,
 ) -> list[tuple[str, BaseUploader]]:
     """Build labeled live uploaders from active ConnectedAccount DB rows."""
     routed = filter_accounts_by_route(accounts, route_tag)
@@ -120,6 +121,7 @@ def build_uploaders_from_accounts(
                         client_secret_path=yt_secret,
                         token_path=cred_path,
                         privacy_status=acct.privacy_status,
+                        on_progress=on_progress,
                     ),
                 )
             )
@@ -245,8 +247,17 @@ async def process_video_job(ctx: dict[str, Any], job_id: str) -> str:
         settings=settings,
     )
 
+    async def _report_upload_progress(pct: int, done_mb: float, total_mb: float) -> None:
+        mapped = 45 + int((pct / 100) * 53)
+        await set_job_progress(
+            redis,
+            job_id,
+            percent=mapped,
+            stage=f"Uploading {done_mb:.1f}/{total_mb:.1f} MB ({pct}%)",
+        )
+
     labeled_uploaders = build_uploaders_from_accounts(
-        list(active_accounts), settings, route_tag=job.route_tag
+        list(active_accounts), settings, route_tag=job.route_tag, on_progress=_report_upload_progress
     )
     labels = [lbl for lbl, _ in labeled_uploaders]
     uploaders = [u for _, u in labeled_uploaders]
@@ -385,5 +396,5 @@ class WorkerSettings:
     on_startup = startup
     on_shutdown = shutdown
     redis_settings = RedisSettings.from_dsn(get_settings().redis_url)
-    max_jobs = 10
-    job_timeout = 1800
+    max_jobs = 4
+    job_timeout = 7200

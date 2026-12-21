@@ -586,8 +586,22 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
             counter += 1
         final_stem = video_dst.stem
 
-        content = await video.read()
-        video_dst.write_bytes(content)
+        max_bytes = settings.max_video_size_mb * 1024 * 1024
+        written = 0
+        chunk_bytes = 8 * 1024 * 1024  # 8 MB streaming chunks (safe for 15 GB+ files)
+        try:
+            with video_dst.open("wb") as out_handle:
+                while chunk := await video.read(chunk_bytes):
+                    written += len(chunk)
+                    if written > max_bytes:
+                        raise HTTPException(
+                            status_code=413,
+                            detail=f"File exceeds MAX_VIDEO_SIZE_MB ({settings.max_video_size_mb} MB)",
+                        )
+                    out_handle.write(chunk)
+        except HTTPException:
+            video_dst.unlink(missing_ok=True)
+            raise
 
         try:
             validate_incoming_file(

@@ -1,8 +1,16 @@
-"""YouTube Data API v3 async resumable uploader (no blocking SDK overhead)."""
+"""YouTube Data API v3 async 16 MB Chunked Resumable Uploader.
+
+Built for 10-15 GB+ news videos on unstable networks:
+- Constant ~16 MB RAM footprint (never reads full video into memory).
+- Automatic byte-exact resume via Google `308 Resume Incomplete` Range queries
+  whenever the network drops or flickers mid-upload.
+"""
 
 from __future__ import annotations
 
+import asyncio
 import json
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
@@ -23,9 +31,26 @@ YOUTUBE_PLAYLIST_ITEMS_URL = "https://www.googleapis.com/youtube/v3/playlistItem
 YOUTUBE_THUMBNAILS_URL = "https://www.googleapis.com/upload/youtube/v3/thumbnails/set"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 
+# 16 MB chunk (multiple of Google's required 256 KB granularity)
+DEFAULT_CHUNK_SIZE = 16 * 1024 * 1024
+MAX_CHUNK_RETRIES = 12
+
+ProgressCallback = Callable[[int, float, float], Awaitable[None]]
+
+
+def parse_resume_range_header(range_header: str | None) -> int:
+    """Parse Google's `Range: bytes=0-16777215` header and return next byte offset."""
+    if not range_header or "-" not in range_header:
+        return 0
+    try:
+        end_str = range_header.rsplit("-", maxsplit=1)[1].strip()
+        return int(end_str) + 1
+    except ValueError:
+        return 0
+
 
 class YouTubeUploader(BaseUploader):
-    """Uploads videos to YouTube with metadata, optional thumbnail, and playlist mapping."""
+    """Uploads large videos to YouTube with 16 MB resumable chunks, thumbnails & playlists."""
 
     platform = Platform.YOUTUBE
 
@@ -36,14 +61,17 @@ class YouTubeUploader(BaseUploader):
         token_path: Path,
         playlist_map: dict[str, str] | None = None,
         privacy_status: str = "unlisted",
-        timeout_seconds: float = 120.0,
+        timeout_seconds: float = 180.0,
+        chunk_size: int = DEFAULT_CHUNK_SIZE,
+        on_progress: ProgressCallback | None = None,
     ) -> None:
         self.client_secret_path = client_secret_path
         self.token_path = token_path
         self.playlist_map = playlist_map or {}
-        # Safe default: "unlisted" until newsroom verifies live automation
         self.privacy_status = privacy_status
         self.timeout_seconds = timeout_seconds
+        self.chunk_size = max(256 * 1024, chunk_size)
+        self.on_progress = on_progress
 
     async def _get_access_token(self, client: httpx.AsyncClient) -> str:
         """Refresh OAuth access token from stored refresh_token JSON."""
@@ -69,7 +97,7 @@ class YouTubeUploader(BaseUploader):
 
     def build_snippet_payload(self, seo: SEOOutput) -> dict[str, Any]:
         """Build safe YouTube snippet + status JSON payload."""
-        hashtags_line = " ".join(seo.hashtags[:5])
+        hashtags_line = " ".join(seo.hashtags[:8])
         description = seo.description
         if hashtags_line and hashtags_line not in description:
             description = f"{description}\n\n{hashtags_line}".strip()
@@ -85,6 +113,88 @@ class YouTubeUploader(BaseUploader):
                 "selfDeclaredMadeForKids": False,
             },
         }
+
+    async def _query_server_offset(
+        self, client: httpx.AsyncClient, upload_url: str, total_size: int
+    ) -> int:
+        """Ask Google how many bytes have already been received for this resumable session."""
+        resp = await client.put(
+            upload_url,
+            headers={"Content-Range": f"bytes */{total_size}", "Content-Length": "0"},
+        )
+        if resp.status_code == 308:
+            return parse_resume_range_header(resp.headers.get("Range"))
+        if resp.status_code in (200, 201):
+            return total_size
+        return 0
+
+    async def _upload_file_resumable(
+        self,
+        client: httpx.AsyncClient,
+        upload_url: str,
+        video_path: Path,
+        total_size: int,
+    ) -> dict[str, Any]:
+        """Stream file in 16 MB chunks with automatic network-drop recovery."""
+        offset = 0
+        consecutive_errors = 0
+        total_mb = round(total_size / (1024 * 1024), 2)
+
+        with video_path.open("rb") as handle:
+            while offset < total_size:
+                handle.seek(offset)
+                chunk = handle.read(self.chunk_size)
+                if not chunk:
+                    break
+                end_byte = offset + len(chunk) - 1
+                headers = {
+                    "Content-Type": "video/*",
+                    "Content-Length": str(len(chunk)),
+                    "Content-Range": f"bytes {offset}-{end_byte}/{total_size}",
+                }
+                try:
+                    resp = await client.put(upload_url, headers=headers, content=chunk)
+                    if resp.status_code in (200, 201):
+                        if self.on_progress:
+                            await self.on_progress(100, total_mb, total_mb)
+                        return dict(resp.json())
+                    if resp.status_code == 308:
+                        offset = parse_resume_range_header(resp.headers.get("Range")) or (
+                            end_byte + 1
+                        )
+                        consecutive_errors = 0
+                        if self.on_progress:
+                            pct = min(99, int((offset / total_size) * 100))
+                            await self.on_progress(pct, round(offset / (1024 * 1024), 2), total_mb)
+                        continue
+                    if resp.status_code in (429, 500, 502, 503, 504):
+                        raise httpx.HTTPStatusError(
+                            f"Transient HTTP {resp.status_code}",
+                            request=resp.request,
+                            response=resp,
+                        )
+                    resp.raise_for_status()
+                except (httpx.HTTPError, OSError) as exc:
+                    consecutive_errors += 1
+                    if consecutive_errors > MAX_CHUNK_RETRIES:
+                        raise
+                    backoff = min(30.0, 2.0 ** min(consecutive_errors, 5))
+                    logger.warning(
+                        "youtube_chunk_retry",
+                        offset_mb=round(offset / (1024 * 1024), 2),
+                        attempt=consecutive_errors,
+                        backoff_sec=backoff,
+                        error=str(exc),
+                    )
+                    await asyncio.sleep(backoff)
+                    try:
+                        queried = await self._query_server_offset(client, upload_url, total_size)
+                        if queried >= 0:
+                            offset = queried
+                    except (httpx.HTTPError, OSError):
+                        pass
+
+        raise RuntimeError("Resumable upload ended without final YouTube video ID.")
 
     async def upload(
         self,
@@ -113,14 +223,8 @@ class YouTubeUploader(BaseUploader):
             init_resp.raise_for_status()
             upload_url = init_resp.headers["Location"]
 
-            with video_path.open("rb") as handle:
-                upload_resp = await client.put(
-                    upload_url,
-                    headers={"Content-Type": "video/*"},
-                    content=handle.read(),
-                )
-            upload_resp.raise_for_status()
-            video_id = str(upload_resp.json()["id"])
+            body = await self._upload_file_resumable(client, upload_url, video_path, file_size)
+            video_id = str(body["id"])
 
             playlist_id = self.playlist_map.get(seo.playlist_key)
             if playlist_id:
