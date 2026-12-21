@@ -4,6 +4,21 @@ $ErrorActionPreference = "Stop"
 $RootDir = Split-Path -Parent $PSScriptRoot
 Set-Location $RootDir
 
+# Auto-check prerequisites and offer 1-click winget install if anything is missing
+$missing = @()
+foreach ($cmd in @("python", "ffmpeg", "docker", "ddev")) {
+    if (-not (Get-Command $cmd -ErrorAction SilentlyContinue)) { $missing += $cmd }
+}
+if ($missing.Count -gt 0) {
+    Write-Host "[WARN] Missing required tools: $($missing -join ', ')" -ForegroundColor Yellow
+    $ans = Read-Host "Auto-install missing tools now via winget? (Y/n)"
+    if ($ans -eq "" -or $ans -match "^[Yy]") {
+        & "$PSScriptRoot\install_windows_prereqs.ps1"
+        Write-Host "[INFO] Please close and re-run start_windows.bat after tools finish installing." -ForegroundColor Cyan
+        exit 0
+    }
+}
+
 if (-not (Test-Path ".venv\Scripts\nvp.exe")) {
     Write-Host "[INFO] Running first-time setup..." -ForegroundColor Yellow
     & "$PSScriptRoot\setup.ps1"

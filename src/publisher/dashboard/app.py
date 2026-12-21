@@ -29,6 +29,7 @@ from publisher.dashboard.sla import compute_editor_sla_report
 from publisher.db.models import AuditLog, JobStatus, VideoJob
 from publisher.db.session import create_engine, create_session_factory, session_scope
 from publisher.maintenance import run_cross_platform_backup
+from publisher.media.gpu_optimizer import detect_hardware_encoder
 from publisher.notifications.telegram import send_telegram_alert
 from publisher.queue.worker import KILL_SWITCH_KEY
 from publisher.security.sanitizer import sanitize_editor_text
@@ -154,6 +155,27 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
     @app.get("/", response_class=HTMLResponse)
     async def index() -> str:
         return STATIC_INDEX.read_text(encoding="utf-8")
+
+    @app.get("/api/system/prereqs")
+    async def api_system_prereqs() -> dict[str, Any]:
+        """Report installed local system prerequisites (Python, uv, FFmpeg, Docker, DDEV, GPU)."""
+        import platform
+        import sys
+
+        tools = {
+            "python": True,
+            "uv": bool(shutil.which("uv")),
+            "ffmpeg": bool(shutil.which("ffmpeg")),
+            "ffprobe": bool(shutil.which("ffprobe")),
+            "docker": bool(shutil.which("docker")),
+            "ddev": bool(shutil.which("ddev")),
+        }
+        return {
+            "os": platform.system(),
+            "python_version": sys.version.split()[0],
+            "gpu_encoder": detect_hardware_encoder(),
+            "tools": tools,
+        }
 
     @app.get("/api/overview")
     async def api_overview() -> dict[str, Any]:

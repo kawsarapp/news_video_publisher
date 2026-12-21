@@ -626,6 +626,17 @@
 
     <!-- TAB 7: HELP & USER GUIDE (BANGLA + ENGLISH) -->
     <div id="tab-help" class="tab-panel">
+      <section class="card" style="margin-bottom:16px;">
+        <div class="section-head">
+          <h2>System Prerequisites &amp; Hardware Check (লাইভ স্ট্যাটাস)</h2>
+          <button type="button" id="btn-check-prereqs" class="sm primary">Re-Check Tools</button>
+        </div>
+        <div id="prereqs-badges" class="badges" style="margin-bottom:8px;"></div>
+        <div id="prereqs-hint" class="muted" style="font-size:0.8rem;">
+          Windows-এ কোনো টুল মিসিং থাকলে প্রজেক্ট ফোল্ডারের <span class="mono">install_windows_prereqs.bat</span> ডাবল-ক্লিক করলেই সব অটো ইনস্টল হয়ে যাবে।
+        </div>
+      </section>
+
       <div class="grid-2" style="margin-bottom:16px;">
         <section class="card">
           <div class="section-head">
@@ -844,6 +855,7 @@
         document.getElementById(btn.dataset.tab).classList.add("active");
         if (btn.dataset.tab === "tab-api") loadMaskedConfig();
         if (btn.dataset.tab === "tab-accounts") refreshAccounts();
+        if (btn.dataset.tab === "tab-help") refreshPrereqs();
       };
     });
 
@@ -1685,8 +1697,36 @@
     };
     document.getElementById("btn-logout").onclick = async () => {
       await fetch("/api/auth/logout", { method: "POST" });
-      checkAuthSession();
+      async function refreshPrereqs() {
+      const res = await fetch("/api/system/prereqs");
+      if (!res.ok) return;
+      const d = await res.json();
+      const box = document.getElementById("prereqs-badges");
+      box.textContent = "";
+      box.appendChild(makePill("OS: " + d.os + " • Python " + d.python_version, "ok"));
+      box.appendChild(makePill("GPU Encoder: " + d.gpu_encoder, d.gpu_encoder === "libx264" ? "warn" : "ok"));
+      for (const [tool, ok] of Object.entries(d.tools || {})) {
+        box.appendChild(makePill(tool.toUpperCase() + ": " + (ok ? "Installed ✓" : "Missing"), ok ? "ok" : "err"));
+      }
+    }
+    document.getElementById("btn-check-prereqs").onclick = refreshPrereqs;
+
+    checkAuthSession();
     };
+
+    async function refreshPrereqs() {
+      const res = await fetch("/api/system/prereqs");
+      if (!res.ok) return;
+      const d = await res.json();
+      const box = document.getElementById("prereqs-badges");
+      box.textContent = "";
+      box.appendChild(makePill("OS: " + d.os + " • Python " + d.python_version, "ok"));
+      box.appendChild(makePill("GPU Encoder: " + d.gpu_encoder, d.gpu_encoder === "libx264" ? "warn" : "ok"));
+      for (const [tool, ok] of Object.entries(d.tools || {})) {
+        box.appendChild(makePill(tool.toUpperCase() + ": " + (ok ? "Installed ✓" : "Missing"), ok ? "ok" : "err"));
+      }
+    }
+    document.getElementById("btn-check-prereqs").onclick = refreshPrereqs;
 
     checkAuthSession();
     refreshAll();
