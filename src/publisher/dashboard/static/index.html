@@ -229,6 +229,7 @@
       <button class="tab-btn" data-tab="tab-api">4. API Keys &amp; Settings</button>
       <button class="tab-btn" data-tab="tab-seo">5. AI SEO Lab</button>
       <button class="tab-btn" data-tab="tab-ops">6. Backups, Quarantine &amp; Logs</button>
+      <button class="tab-btn" data-tab="tab-help">7. Help &amp; Guide (সহায়িকা)</button>
     </div>
 
     <!-- TAB 1: QUEUE & DIRECT UPLOAD -->
@@ -619,6 +620,115 @@
             <span class="muted" style="font-size:0.75rem;">Auto-refresh: 3s</span>
           </div>
           <div id="log-list" class="log-list"></div>
+        </section>
+      </div>
+    </div>
+
+    <!-- TAB 7: HELP & USER GUIDE (BANGLA + ENGLISH) -->
+    <div id="tab-help" class="tab-panel">
+      <div class="grid-2" style="margin-bottom:16px;">
+        <section class="card">
+          <div class="section-head">
+            <h2>১. উপরের বাটনগুলোর কাজ (Top Controls)</h2>
+            <span class="pill ok">Quick Guide</span>
+          </div>
+          <div class="log-list" style="max-height:none;">
+            <div class="log-item">
+              <strong>Scan Inbox:</strong> <span class="mono">data/inbox/</span> ফোল্ডারে নতুন কোনো ভিডিও এলে সাথে সাথে স্ক্যান করে সিকিউরিটি চেক ও কিউতে পাঠায় (নরমালি প্রতি ৩ সেকেন্ডে অটো-স্ক্যান হয়)।
+            </div>
+            <div class="log-item">
+              <strong>Backup DB → R2:</strong> পুরো PostgreSQL ডাটাবেস কম্প্রেস (`.sql.gz`) করে লোকাল <span class="mono">data/backups/</span> এবং আপনার Cloudflare R2 (<span class="mono">news-video-backups</span>) বাকেটে ব্যাকআপ পাঠায়।
+            </div>
+            <div class="log-item WARNING">
+              <strong>Pause (Kill Switch):</strong> জরুরি প্রয়োজনে বা সন্দেহজনক কিছু দেখলে এক ক্লিকেই Redis Kill Switch অন করে সব আপলোড তাৎক্ষণিক থামিয়ে দেয়।
+            </div>
+            <div class="log-item">
+              <strong>Resume:</strong> Kill Switch বন্ধ করে আবার সব আপলোড ওয়ার্কার চালু করে।
+            </div>
+            <div class="log-item">
+              <strong>Queue / DRY_RUN পিল:</strong> <span class="mono">DRY_RUN (Safe)</span> মানে শুধু টেস্ট সিমুলেশন হবে (আসল চ্যানেলে পোস্ট যাবে না)। <span class="mono">LIVE</span> হলে আসল চ্যানেল ও পেজে আপলোড হবে।
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="section-head">
+            <h2>২. এডিটরদের ভিডিও দেওয়ার নিয়ম (Workflow)</h2>
+            <span class="pill">2 Easy Ways</span>
+          </div>
+          <div class="log-list" style="max-height:none;">
+            <div class="log-item">
+              <strong>উপায় A — ড্যাশবোর্ড আপলোড (Tab 1):</strong> ভিডিও ড্র্যাগ-ড্রপ করুন, নিউজের ছোট নোট লিখুন, চাইলে থাম্বনেইল দিন → <strong>Upload &amp; Enqueue</strong> ক্লিক করুন। লাইভ <span class="mono">%</span> প্রগ্রেস দেখাবে।
+            </div>
+            <div class="log-item">
+              <strong>উপায় B — ফোল্ডার এক্সপোর্ট (অটো):</strong> <span class="mono">data/inbox/</span> ফোল্ডারে একই নামে ফাইল রাখুন: <span class="mono">news_01.mp4</span> + <span class="mono">news_01.txt</span> (+ ঐচ্ছিক <span class="mono">news_01.jpg</span>)।
+            </div>
+            <div class="log-item WARNING">
+              <strong>Breaking News Priority:</strong> ফাইলের নামের শুরুতে <span class="mono">breaking_</span> বা <span class="mono">urgent_</span> লিখলে (অথবা <span class="mono">data/inbox/breaking/</span> ফোল্ডারে রাখলে) সেটি কিউয়ের সবার সামনে চলে যাবে!
+            </div>
+            <div class="log-item">
+              <strong>Smart Channel Routing:</strong> <span class="mono">data/inbox/sports/</span> বা <span class="mono">data/inbox/politics/</span> সাব-ফোল্ডারে রাখলে শুধু ওই ক্যাটাগরির চ্যানেল ও পেজেই আপলোড হবে।
+            </div>
+            <div class="log-item">
+              <strong>নোট বা থাম্বনেইল না দিলে?</strong> অটোমেটিক Whisper অডিও শুনে ট্রান্সক্রিপ্ট + <span class="mono">.srt</span> সাবটাইটেল বানাবে, আর Auto-Thumbnailer ভিডিওর সবচেয়ে শার্প ফ্রেম বেছে থাম্বনেইল বানাবে!
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <div class="grid-2" style="margin-bottom:16px;">
+        <section class="card">
+          <div class="section-head">
+            <h2>৩. প্রতিটি ট্যাবের বিস্তারিত কাজ</h2>
+          </div>
+          <div class="log-list" style="max-height:none;">
+            <div class="log-item">
+              <strong>Tab 1 — Live Queue &amp; Upload:</strong> সব ভিডিওর লাইভ স্টেজ ও <span class="mono">%</span> প্রগ্রেস দেখা, সার্চ/ফিল্টার করা, যেকোনো জবে ক্লিক করে <strong>Edit SEO / Save &amp; Re-Upload / Delete</strong> করা, এবং ফেইল জব <strong>Retry</strong> করা।
+            </div>
+            <div class="log-item">
+              <strong>Tab 2 — Channels &amp; Pages (Multi-Login):</strong> <strong>+ Sign in with Google</strong> দিয়ে যত খুশি YouTube চ্যানেল পার্মানেন্টলি যোগ করা (বারবার লগইন চাইবে না), একসাথে সব Facebook Page ইমপোর্ট করা, প্রতিটি চ্যানেলের Privacy (<span class="mono">unlisted/private/public</span>) ও Active ON/OFF কন্ট্রোল করা।
+            </div>
+            <div class="log-item">
+              <strong>Tab 3 — Analytics &amp; Quota:</strong> গত ৭ দিনের ডেইলি আপলোড চার্ট, মোট ভলিউম (MB), Success Rate %, প্ল্যাটফর্ম ব্রেকডাউন এবং YouTube ডেইলি কোটা মিটার।
+            </div>
+            <div class="log-item">
+              <strong>Tab 4 — API Keys &amp; Settings:</strong> OpenAI/Gemini কী, Facebook/Telegram/TikTok/X টোকেন, <strong>Use R2 Staging (ON/OFF)</strong>, <strong>Auto-Delete After Upload</strong>, এবং <strong>GPU Fast Optimizer (VAAPI/NVENC)</strong> সুইচ ও লাইভ টেস্ট বাটন।
+            </div>
+            <div class="log-item">
+              <strong>Tab 5 — AI SEO Lab:</strong> আপলোড না করেই যেকোনো বাংলা/ইংরেজি নিউজ নোট দিয়ে ১৫–২২টি ট্যাগ ও বিস্তারিত ডেসক্রিপশন প্রিভিউ চেক করা।
+            </div>
+            <div class="log-item">
+              <strong>Tab 6 — Backups, Quarantine &amp; Logs:</strong> <span class="mono">DRY_RUN ↔ LIVE</span> সুইচ, ব্যাকআপ তালিকা, ব্লকড/করাপ্ট Quarantine ফাইল ডিলিট এবং সিকিউরিটি অডিট লগ।
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="section-head">
+            <h2>৪. সিকিউরিটি, নেটওয়ার্ক ড্রপ ও CLI শর্টকাট</h2>
+            <span class="pill ok">Production Safe</span>
+          </div>
+          <div class="log-list" style="max-height:none;">
+            <div class="log-item">
+              <strong>নেটওয়ার্ক আপ-ডাউন হলে কী হবে?</strong> YouTube (32 MB chunks) ও Facebook (3-phase resumable) আপলোড <strong>ক্যান্সেল হয় না</strong>—নেট ফিরলেই যে বাইটে থেমেছিল ঠিক সেখান থেকে অটো-রিজিউম হয়।
+            </div>
+            <div class="log-item WARNING">
+              <strong>স্পর্শকাতর নিউজ (2-Step Approval):</strong> মামলা, আদালত বা স্পর্শকাতর কীওয়ার্ড ধরা পড়লে ভিডিও অটো-পাবলিশ না হয়ে <span class="mono">pending_approval</span>-এ থাকবে—চীফ অ্যাপ্রুভ করলেই আপলোড হবে।
+            </div>
+            <div class="log-item">
+              <strong>টিম রোল (RBAC):</strong> <span class="mono">editor</span> শুধু আপলোড ও SEO Lab দেখবে; <span class="mono">chief</span> অ্যানালিটিক্স ও অ্যাপ্রুভাল পাবে; <span class="mono">admin</span> সব API কী ও Kill Switch কন্ট্রোল করবে।
+            </div>
+            <div class="log-item">
+              <strong>দরকারি টার্মিনাল কমান্ড:</strong>
+              <div class="mono" style="margin-top:6px; line-height:1.7;">
+                .venv/bin/nvp status &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;# সিস্টেম স্ট্যাটাস<br/>
+                .venv/bin/nvp check-youtube &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;# YouTube চ্যানেল চেক<br/>
+                .venv/bin/nvp check-r2 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;# Cloudflare R2 চেক<br/>
+                .venv/bin/nvp cleanup --hours 24 # পুরোনো Completed ফাইল ক্লিন<br/>
+                .venv/bin/nvp create-user bob --role editor # নতুন ইউজার তৈরি
+              </div>
+            </div>
+          </div>
         </section>
       </div>
     </div>
