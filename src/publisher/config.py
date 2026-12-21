@@ -60,6 +60,14 @@ class Settings(BaseSettings):
     r2_secret_access_key: str = ""
     r2_backup_bucket: str = ""
 
+    # Platform Uploader Credentials
+    youtube_client_secret_path: str = ""
+    youtube_token_path: str = ""
+    facebook_page_id: str = ""
+    facebook_page_access_token: str = ""
+    tiktok_access_token: str = ""
+    x_api_key: str = ""
+
     def ensure_directories(self) -> None:
         """Create required pipeline directories if missing."""
         for directory in (
