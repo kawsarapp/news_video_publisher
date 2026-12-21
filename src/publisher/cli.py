@@ -94,6 +94,23 @@ def enqueue() -> None:
     typer.echo(f"Enqueued {queued_count} job(s), skipped {skipped_count} duplicate(s).")
 
 
+@app.command("dashboard")
+def dashboard(
+    host: str = typer.Option("127.0.0.1", "--host", help="Bind host (keep 127.0.0.1 for security)."),
+    port: int = typer.Option(8787, "--port", help="Local dashboard port."),
+) -> None:
+    """Start the local-only dynamic web dashboard (default: http://127.0.0.1:8787)."""
+    import uvicorn
+
+    if host not in {"127.0.0.1", "localhost", "::1"}:
+        typer.echo(
+            "[WARN] Binding dashboard outside localhost is discouraged for security. "
+            "Use Tailscale/WireGuard if remote access is needed."
+        )
+
+    uvicorn.run("publisher.dashboard.app:app", host=host, port=port, log_level="info")
+
+
 @app.command("watch")
 def watch(
     interval: float = typer.Option(3.0, "--interval", help="Inbox poll interval in seconds."),

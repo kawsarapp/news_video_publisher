@@ -1,0 +1,15 @@
+[Unit]
+Description=News Video Publisher — Local Dynamic Dashboard (127.0.0.1:8787)
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/Documents/HermesAgent/news_video_publisher
+ExecStart=%h/Documents/HermesAgent/news_video_publisher/.venv/bin/nvp dashboard --host 127.0.0.1 --port 8787
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=default.target

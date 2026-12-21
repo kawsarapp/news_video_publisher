@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>News Video Publisher — Live Control Center</title>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --panel: #131a2e;
+      --panel-2: #1b2440;
+      --border: #263253;
+      --text: #e6ecff;
+      --muted: #8fa0c9;
+      --green: #22c55e;
+      --red: #ef4444;
+      --amber: #f59e0b;
+      --blue: #3b82f6;
+      --radius: 12px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding: 16px 24px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand h1 { margin: 0; font-size: 1.15rem; font-weight: 700; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 4px 10px; border-radius: 999px; font-size: 0.78rem; font-weight: 600;
+      border: 1px solid var(--border); background: var(--panel-2);
+    }
+    .pill.ok { color: var(--green); border-color: rgba(34,197,94,.4); }
+    .pill.warn { color: var(--amber); border-color: rgba(245,158,11,.4); }
+    .pill.err { color: var(--red); border-color: rgba(239,68,68,.4); }
+    .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    button {
+      cursor: pointer; border: 1px solid var(--border); border-radius: 8px;
+      padding: 8px 14px; font-size: 0.85rem; font-weight: 600;
+      color: var(--text); background: var(--panel-2); transition: opacity .15s;
+    }
+    button:hover { opacity: .88; }
+    button.danger { background: rgba(239,68,68,.18); border-color: rgba(239,68,68,.5); color: #fecaca; }
+    button.success { background: rgba(34,197,94,.18); border-color: rgba(34,197,94,.5); color: #bbf7d0; }
+    button.primary { background: rgba(59,130,246,.22); border-color: rgba(59,130,246,.55); color: #dbeafe; }
+
+    main { max-width: 1360px; margin: 0 auto; padding: 20px 24px 40px; }
+    .grid-kpi {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 14px; margin-bottom: 18px;
+    }
+    .card {
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 16px;
+    }
+    .kpi-label { color: var(--muted); font-size: 0.8rem; margin-bottom: 6px; }
+    .kpi-value { font-size: 1.75rem; font-weight: 700; }
+    .badges { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
+    .split { display: grid; grid-template-columns: 1.6fr 1fr; gap: 16px; }
+    @media (max-width: 980px) { .split { grid-template-columns: 1fr; } }
+
+    .section-head {
+      display: flex; justify-content: space-between; align-items: center;
+      margin-bottom: 12px; gap: 10px; flex-wrap: wrap;
+    }
+    .section-head h2 { margin: 0; font-size: 1rem; }
+    select, textarea {
+      background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 8px 10px; font-family: inherit; font-size: 0.85rem;
+    }
+    textarea { width: 100%; min-height: 76px; resize: vertical; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
+    th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { color: var(--muted); font-weight: 600; font-size: 0.78rem; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.78rem; }
+    .muted { color: var(--muted); }
+    .log-list { max-height: 320px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+    .log-item {
+      padding: 8px 10px; border-radius: 8px; background: var(--panel-2);
+      border-left: 3px solid var(--blue); font-size: 0.8rem;
+    }
+    .log-item.WARNING { border-left-color: var(--amber); }
+    .log-item.ERROR { border-left-color: var(--red); }
+    pre.seo-out {
+      margin-top: 10px; padding: 10px; border-radius: 8px; background: #090d1a;
+      border: 1px solid var(--border); overflow-x: auto; font-size: 0.78rem;
+      max-height: 260px; white-space: pre-wrap;
+    }
+    a { color: #93c5fd; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .toast {
+      position: fixed; right: 20px; bottom: 20px; padding: 10px 16px;
+      border-radius: 10px; background: var(--panel-2); border: 1px solid var(--blue);
+      color: var(--text); font-size: 0.85rem; display: none; z-index: 50;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <h1>News Video Publisher</h1>
+      <span id="pill-state" class="pill">Loading...</span>
+      <span id="pill-mode" class="pill">DRY_RUN</span>
+    </div>
+    <div class="controls">
+      <button id="btn-scan" class="primary">Scan Inbox Now</button>
+      <button id="btn-pause" class="danger">Pause (Kill Switch)</button>
+      <button id="btn-resume" class="success">Resume</button>
+    </div>
+  </header>
+
+  <main>
+    <div id="conn-badges" class="badges"></div>
+
+    <div class="grid-kpi">
+      <div class="card"><div class="kpi-label">Total Jobs</div><div id="kpi-total" class="kpi-value">0</div></div>
+      <div class="card"><div class="kpi-label">Completed</div><div id="kpi-completed" class="kpi-value" style="color:var(--green)">0</div></div>
+      <div class="card"><div class="kpi-label">Pending / Active</div><div id="kpi-active" class="kpi-value" style="color:var(--blue)">0</div></div>
+      <div class="card"><div class="kpi-label">Failed / Quarantined</div><div id="kpi-failed" class="kpi-value" style="color:var(--red)">0</div></div>
+      <div class="card"><div class="kpi-label">Files in Inbox</div><div id="kpi-inbox" class="kpi-value" style="color:var(--amber)">0</div></div>
+    </div>
+
+    <div class="split">
+      <section class="card">
+        <div class="section-head">
+          <h2>Live Video Queue &amp; Uploads</h2>
+          <select id="status-filter">
+            <option value="all">All Statuses</option>
+            <option value="completed">Completed</option>
+            <option value="pending">Pending</option>
+            <option value="uploading">Uploading</option>
+            <option value="failed">Failed</option>
+            <option value="partial_failed">Partial Failed</option>
+            <option value="quarantined">Quarantined</option>
+          </select>
+        </div>
+        <div style="overflow-x:auto">
+          <table>
+            <thead>
+              <tr>
+                <th>Video / Title</th>
+                <th>Status</th>
+                <th>Platforms</th>
+                <th>Size / Hash</th>
+              </tr>
+            </thead>
+            <tbody id="jobs-tbody">
+              <tr><td colspan="4" class="muted">Loading jobs...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <div style="display:flex; flex-direction:column; gap:16px;">
+        <section class="card">
+          <div class="section-head">
+            <h2>Live AI SEO Tester</h2>
+            <span id="ai-model-label" class="muted mono"></span>
+          </div>
+          <textarea id="seo-input" placeholder="এডিটরের বাংলা বা ইংরেজি নিউজ নোট লিখুন..."></textarea>
+          <div style="margin-top:8px; display:flex; justify-content:flex-end;">
+            <button id="btn-seo-test" class="primary">Generate SEO Preview</button>
+          </div>
+          <pre id="seo-output" class="seo-out" style="display:none;"></pre>
+        </section>
+
+        <section class="card">
+          <div class="section-head">
+            <h2>Security &amp; Audit Logs</h2>
+            <span class="muted" style="font-size:0.75rem">Auto-refresh: 3s</span>
+          </div>
+          <div id="log-list" class="log-list">
+            <div class="muted">Loading audit logs...</div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    function showToast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.style.display = "block";
+      clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => { el.style.display = "none"; }, 3500);
+    }
+
+    function makePill(text, cls) {
+      const span = document.createElement("span");
+      span.className = "pill " + (cls || "");
+      span.textContent = text;
+      return span;
+    }
+
+    async function refreshOverview() {
+      const res = await fetch("/api/overview");
+      if (!res.ok) return;
+      const d = await res.json();
+
+      const stateEl = document.getElementById("pill-state");
+      stateEl.textContent = "Queue: " + d.redis_state;
+      stateEl.className = "pill " + (d.redis_state === "RUNNING" ? "ok" : d.redis_state === "PAUSED" ? "warn" : "err");
+
+      const modeEl = document.getElementById("pill-mode");
+      modeEl.textContent = d.dry_run ? "DRY_RUN (Safe)" : "LIVE (" + d.youtube_privacy + ")";
+      modeEl.className = "pill " + (d.dry_run ? "warn" : "ok");
+
+      document.getElementById("ai-model-label").textContent = d.ai_provider + " / " + d.ai_model;
+
+      const c = d.counts || {};
+      document.getElementById("kpi-total").textContent = d.total_jobs ?? 0;
+      document.getElementById("kpi-completed").textContent = c.completed ?? 0;
+      document.getElementById("kpi-active").textContent = (c.pending || 0) + (c.seo_processing || 0) + (c.uploading || 0) + (c.ready || 0);
+      document.getElementById("kpi-failed").textContent = (c.failed || 0) + (c.partial_failed || 0) + (c.quarantined || 0);
+      document.getElementById("kpi-inbox").textContent = d.inbox_files ?? 0;
+
+      const badges = document.getElementById("conn-badges");
+      badges.textContent = "";
+      badges.appendChild(makePill("PostgreSQL: " + (d.db_ok ? "OK" : "DOWN"), d.db_ok ? "ok" : "err"));
+      const conns = d.connections || {};
+      for (const [key, ok] of Object.entries(conns)) {
+        badges.appendChild(makePill(key.toUpperCase() + ": " + (ok ? "Connected" : "Not Set"), ok ? "ok" : ""));
+      }
+    }
+
+    async function refreshJobs() {
+      const filter = document.getElementById("status-filter").value;
+      const res = await fetch("/api/jobs?status=" + encodeURIComponent(filter));
+      if (!res.ok) return;
+      const data = await res.json();
+      const tbody = document.getElementById("jobs-tbody");
+      tbody.textContent = "";
+
+      if (!data.items || data.items.length === 0) {
+        const tr = document.createElement("tr");
+        const td = document.createElement("td");
+        td.colSpan = 4;
+        td.className = "muted";
+        td.textContent = "No jobs yet. Drop a video + .txt note into data/inbox/ to start.";
+        tr.appendChild(td);
+        tbody.appendChild(tr);
+        return;
+      }
+
+      for (const item of data.items) {
+        const tr = document.createElement("tr");
+
+        const tdTitle = document.createElement("td");
+        const strong = document.createElement("div");
+        strong.style.fontWeight = "600";
+        strong.textContent = item.title;
+        const sub = document.createElement("div");
+        sub.className = "muted mono";
+        sub.textContent = item.bundle_name + " • " + item.playlist_key;
+        tdTitle.appendChild(strong);
+        tdTitle.appendChild(sub);
+
+        const tdStatus = document.createElement("td");
+        const cls = item.status === "completed" ? "ok" : (item.status === "failed" || item.status === "quarantined") ? "err" : "warn";
+        tdStatus.appendChild(makePill(item.status, cls));
+
+        const tdPlat = document.createElement("td");
+        if (item.uploads && item.uploads.length) {
+          for (const u of item.uploads) {
+            const row = document.createElement("div");
+            if (u.remote_url) {
+              const a = document.createElement("a");
+              a.href = u.remote_url;
+              a.target = "_blank";
+              a.rel = "noopener noreferrer";
+              a.textContent = u.platform + " (" + u.status + ")";
+              row.appendChild(a);
+            } else {
+              row.textContent = u.platform + " (" + u.status + ")";
+            }
+            tdPlat.appendChild(row);
+          }
+        } else {
+          tdPlat.textContent = "-";
+          tdPlat.className = "muted";
+        }
+
+        const tdMeta = document.createElement("td");
+        tdMeta.className = "mono muted";
+        tdMeta.textContent = item.file_size_mb + " MB / " + item.sha256_short;
+
+        tr.appendChild(tdTitle);
+        tr.appendChild(tdStatus);
+        tr.appendChild(tdPlat);
+        tr.appendChild(tdMeta);
+        tbody.appendChild(tr);
+      }
+    }
+
+    async function refreshLogs() {
+      const res = await fetch("/api/logs?limit=25");
+      if (!res.ok) return;
+      const data = await res.json();
+      const box = document.getElementById("log-list");
+      box.textContent = "";
+      if (!data.items || data.items.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "muted";
+        empty.textContent = "No audit events recorded yet.";
+        box.appendChild(empty);
+        return;
+      }
+      for (const row of data.items) {
+        const div = document.createElement("div");
+        div.className = "log-item " + (row.severity || "INFO");
+        const head = document.createElement("div");
+        head.className = "mono muted";
+        head.textContent = row.event_type + " • " + row.actor + " • " + row.created_at.slice(0, 19).replace("T", " ");
+        const body = document.createElement("div");
+        body.textContent = row.message;
+        div.appendChild(head);
+        div.appendChild(body);
+        box.appendChild(div);
+      }
+    }
+
+    async function refreshAll() {
+      try {
+        await Promise.all([refreshOverview(), refreshJobs(), refreshLogs()]);
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+    document.getElementById("btn-pause").onclick = async () => {
+      await fetch("/api/control/pause", { method: "POST" });
+      showToast("Kill Switch ACTIVE — all workers paused.");
+      refreshAll();
+    };
+    document.getElementById("btn-resume").onclick = async () => {
+      await fetch("/api/control/resume", { method: "POST" });
+      showToast("Kill Switch cleared — workers running.");
+      refreshAll();
+    };
+    document.getElementById("btn-scan").onclick = async () => {
+      const res = await fetch("/api/control/scan-inbox", { method: "POST" });
+      const d = await res.json();
+      showToast("Inbox scanned: " + d.queued + " enqueued, " + d.skipped + " duplicate(s) skipped.");
+      refreshAll();
+    };
+    document.getElementById("status-filter").onchange = refreshJobs;
+    document.getElementById("btn-seo-test").onclick = async () => {
+      const note = document.getElementById("seo-input").value.trim();
+      if (note.length < 3) { showToast("Enter at least 3 characters."); return; }
+      const out = document.getElementById("seo-output");
+      out.style.display = "block";
+      out.textContent = "Generating AI SEO...";
+      const res = await fetch("/api/seo/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ note }),
+      });
+      const data = await res.json();
+      out.textContent = JSON.stringify(data, null, 2);
+    };
+
+    refreshAll();
+    setInterval(refreshAll, 3000);
+  </script>
+</body>
+</html>
