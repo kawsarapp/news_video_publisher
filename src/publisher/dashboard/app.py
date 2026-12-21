@@ -24,6 +24,7 @@ from publisher.analytics_sync import sync_youtube_performance_metrics
 from publisher.config import Settings, get_settings
 from publisher.dashboard.accounts_routes import build_accounts_router
 from publisher.dashboard.analytics import compute_analytics, get_jobs_progress, mask_secret
+from publisher.dashboard.auth_routes import build_auth_router
 from publisher.dashboard.sla import compute_editor_sla_report
 from publisher.db.models import AuditLog, JobStatus, VideoJob
 from publisher.db.session import create_engine, create_session_factory, session_scope
@@ -144,6 +145,7 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
         return settings_override or get_settings()
 
     app.include_router(build_accounts_router(settings_override))
+    app.include_router(build_auth_router(settings_override))
 
     @app.get("/", response_class=HTMLResponse)
     async def index() -> str:

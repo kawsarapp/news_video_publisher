@@ -174,10 +174,12 @@
       <span id="last-sync" class="muted mono"></span>
     </div>
     <div class="controls">
+      <span id="user-role-pill" class="pill">admin</span>
       <button id="btn-scan" class="primary">Scan Inbox</button>
       <button id="btn-backup">Backup DB → R2</button>
       <button id="btn-pause" class="danger">Pause (Kill Switch)</button>
       <button id="btn-resume" class="success">Resume</button>
+      <button id="btn-logout" class="sm" style="display:none;">Logout</button>
     </div>
   </header>
 
@@ -654,6 +656,27 @@
       </form>
       <div class="kpi-label" style="margin-top:12px;">Platform Upload Results</div>
       <pre id="modal-uploads" class="json-box"></pre>
+    </div>
+  </div>
+
+  <!-- RBAC LOGIN OVERLAY (only shown when DASHBOARD_AUTH_ENABLED=true) -->
+  <div id="login-modal" class="modal-backdrop">
+    <div class="modal" style="max-width:400px;">
+      <div class="section-head">
+        <h2>Newsroom Login (RBAC)</h2>
+        <span class="pill ok">Local Secure</span>
+      </div>
+      <form id="login-form">
+        <label class="kpi-label" for="login-user">Username</label>
+        <input id="login-user" type="text" required autocomplete="username" />
+        <div style="margin-top:10px;">
+          <label class="kpi-label" for="login-pass">Password</label>
+          <input id="login-pass" type="password" required autocomplete="current-password" />
+        </div>
+        <div style="margin-top:14px; display:flex; justify-content:flex-end;">
+          <button type="submit" class="primary">Sign In</button>
+        </div>
+      </form>
     </div>
   </div>
 
@@ -1474,6 +1497,59 @@
       out.textContent = JSON.stringify(data, null, 2);
     };
 
+    async function checkAuthSession() {
+      const res = await fetch("/api/auth/me");
+      if (!res.ok) return;
+      const a = await res.json();
+      const pill = document.getElementById("user-role-pill");
+      const logoutBtn = document.getElementById("btn-logout");
+      const loginModal = document.getElementById("login-modal");
+
+      if (a.auth_enabled && !a.authenticated) {
+        loginModal.classList.add("open");
+        return;
+      }
+      loginModal.classList.remove("open");
+      pill.textContent = (a.username || "local") + " (" + (a.role || "admin") + ")";
+      logoutBtn.style.display = a.auth_enabled ? "inline-block" : "none";
+
+      // Enforce role visibility (editors only see Queue/Upload & SEO Lab)
+      const isAdmin = a.role === "admin";
+      const isChiefOrAdmin = a.role === "admin" || a.role === "chief";
+      const hideIf = (selector, allowed) => {
+        document.querySelectorAll(selector).forEach((el) => {
+          el.style.display = allowed ? "" : "none";
+        });
+      };
+      hideIf('[data-tab="tab-accounts"], [data-tab="tab-api"], [data-tab="tab-ops"]', isAdmin);
+      hideIf('#btn-pause, #btn-resume, #btn-backup', isAdmin);
+      hideIf('[data-tab="tab-analytics"]', isChiefOrAdmin);
+    }
+
+    document.getElementById("login-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const username = document.getElementById("login-user").value.trim();
+      const password = document.getElementById("login-pass").value;
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, password }),
+      });
+      if (res.ok) {
+        document.getElementById("login-form").reset();
+        showToast("Signed in successfully!");
+        await checkAuthSession();
+        refreshAll();
+      } else {
+        showToast("Invalid username or password.");
+      }
+    };
+    document.getElementById("btn-logout").onclick = async () => {
+      await fetch("/api/auth/logout", { method: "POST" });
+      checkAuthSession();
+    };
+
+    checkAuthSession();
     refreshAll();
     setInterval(refreshAll, 3000);
   </script>

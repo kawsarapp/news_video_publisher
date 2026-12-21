@@ -74,6 +74,8 @@ class Settings(BaseSettings):
     enable_whisper_stt: bool = True
     enable_auto_thumbnail: bool = True
     enable_auto_shorts: bool = False
+    enable_gpu_optimize: bool = False
+    gpu_optimize_min_mb: int = Field(default=500, ge=50, le=20480)
     enable_compliance_approval: bool = True
     drip_interval_minutes: int = Field(default=0, ge=0, le=240)
     youtube_first_comment_template: str = ""

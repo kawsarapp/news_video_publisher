@@ -31,8 +31,8 @@ YOUTUBE_PLAYLIST_ITEMS_URL = "https://www.googleapis.com/youtube/v3/playlistItem
 YOUTUBE_THUMBNAILS_URL = "https://www.googleapis.com/upload/youtube/v3/thumbnails/set"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 
-# 16 MB chunk (multiple of Google's required 256 KB granularity)
-DEFAULT_CHUNK_SIZE = 16 * 1024 * 1024
+# 32 MB chunk (multiple of Google's required 256 KB granularity) for maximum fiber throughput
+DEFAULT_CHUNK_SIZE = 32 * 1024 * 1024
 MAX_CHUNK_RETRIES = 12
 
 ProgressCallback = Callable[[int, float, float], Awaitable[None]]

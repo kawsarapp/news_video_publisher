@@ -7,6 +7,7 @@ from pathlib import Path
 
 import httpx
 
+from publisher.media.gpu_optimizer import detect_hardware_encoder, optimize_video_for_upload
 from publisher.media.shorts import convert_to_vertical_short
 from publisher.media.thumbnailer import generate_auto_thumbnail
 from publisher.media.transcriber import TranscriptSegment, build_srt
@@ -102,3 +103,12 @@ def test_rbac_passwords_tokens_and_roles() -> None:
 
     assert has_required_role(UserRole.ADMIN, UserRole.CHIEF) is True
     assert has_required_role(UserRole.EDITOR, UserRole.CHIEF) is False
+
+
+def test_gpu_optimizer_detects_encoder_and_skips_small_video(tmp_path: Path) -> None:
+    enc = detect_hardware_encoder()
+    assert enc in {"h264_nvenc", "h264_vaapi", "libx264"}
+    small = tmp_path / "small.mp4"
+    small.write_bytes(b"0" * 1024)
+    out = optimize_video_for_upload(small, tmp_path / "opt.mp4", min_size_mb=500)
+    assert out == small

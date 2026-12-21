@@ -24,6 +24,7 @@ from publisher.db.models import (
     VideoJob,
 )
 from publisher.db.session import create_engine, create_session_factory, session_scope
+from publisher.media.gpu_optimizer import optimize_video_for_upload
 from publisher.media.shorts import convert_to_vertical_short
 from publisher.media.thumbnailer import generate_auto_thumbnail
 from publisher.media.transcriber import transcribe_video
@@ -240,6 +241,16 @@ async def process_video_job(ctx: dict[str, Any], job_id: str) -> str:
         if short_out is not None:
             shorts_path_str = str(short_out)
 
+    # Optional GPU hardware optimization for oversized 10-15 GB exports
+    upload_video_path = video_path
+    if settings.enable_gpu_optimize and video_path.is_file():
+        await set_job_progress(redis, job_id, percent=38, stage="GPU Optimizing large video")
+        upload_video_path = optimize_video_for_upload(
+            video_path,
+            video_path.with_suffix(".opt.mp4"),
+            min_size_mb=settings.gpu_optimize_min_mb,
+        )
+
     await set_job_progress(redis, job_id, percent=45, stage="Generating AI SEO")
     seo = await generate_seo_metadata(
         editor_text=editor_text,
@@ -271,7 +282,7 @@ async def process_video_job(ctx: dict[str, Any], job_id: str) -> str:
     results = await asyncio.gather(
         *[
             uploader.upload(
-                video_path=video_path,
+                video_path=upload_video_path,
                 seo=seo,
                 thumbnail_path=thumb_path,
             )
