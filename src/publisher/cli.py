@@ -25,7 +25,9 @@ logger = structlog.get_logger(__name__)
 
 @app.command("init-db")
 def init_db() -> None:
-    """Create PostgreSQL tables idempotently."""
+    """Create PostgreSQL tables and apply safe idempotent column migrations."""
+    from sqlalchemy import text
+
     settings = get_settings()
     configure_logging(settings.log_level, settings.log_dir)
 
@@ -33,10 +35,55 @@ def init_db() -> None:
         engine = create_engine(settings.database_url)
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
+            await conn.execute(
+                text(
+                    "ALTER TABLE video_jobs ADD COLUMN IF NOT EXISTS priority INTEGER NOT NULL DEFAULT 0"
+                )
+            )
+            await conn.execute(
+                text(
+                    "ALTER TABLE video_jobs ADD COLUMN IF NOT EXISTS route_tag VARCHAR(64) NOT NULL DEFAULT 'all'"
+                )
+            )
+            await conn.execute(
+                text(
+                    "ALTER TABLE connected_accounts ADD COLUMN IF NOT EXISTS route_tag VARCHAR(64) NOT NULL DEFAULT 'all'"
+                )
+            )
         await engine.dispose()
 
     asyncio.run(_run())
-    typer.echo("Database schema initialized successfully.")
+    typer.echo("Database schema initialized & migrated successfully.")
+
+
+@app.command("cleanup")
+def cleanup(
+    hours: float = typer.Option(24.0, "--hours", help="Delete completed local videos older than N hours."),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Preview files without deleting."),
+) -> None:
+    """Clean up completed local video files to protect NVMe disk space."""
+    from publisher.db.session import create_session_factory, session_scope
+    from publisher.maintenance import cleanup_completed_videos
+
+    settings = get_settings()
+    configure_logging(settings.log_level, settings.log_dir)
+
+    async def _run() -> dict[str, int | float]:
+        engine = create_engine(settings.database_url)
+        factory = create_session_factory(engine)
+        try:
+            async with session_scope(factory) as session:
+                return await cleanup_completed_videos(
+                    session, older_than_hours=hours, dry_run=dry_run
+                )
+        finally:
+            await engine.dispose()
+
+    res = asyncio.run(_run())
+    typer.echo(
+        f"Cleanup ({'DRY RUN' if dry_run else 'APPLIED'}): "
+        f"{res['deleted_files']} file(s), {res['freed_mb']} MB freed."
+    )
 
 
 @app.command("scan-inbox")

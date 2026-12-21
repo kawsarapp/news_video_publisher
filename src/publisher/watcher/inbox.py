@@ -1,4 +1,4 @@
-"""Watchdog-based export bundle detector with file-stability & quarantine checks."""
+"""Watchdog-based export bundle detector with stability, ffprobe quality, priority & routing."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from pathlib import Path
 import structlog
 
 from publisher.config import Settings
+from publisher.security.media_probe import MediaQualityError, probe_video_quality
 from publisher.security.validator import (
     ALLOWED_IMAGE_EXTENSIONS,
     ALLOWED_TEXT_EXTENSIONS,
@@ -21,6 +22,8 @@ from publisher.security.validator import (
 
 logger = structlog.get_logger(__name__)
 
+HIGH_PRIORITY_PREFIXES = ("breaking_", "urgent_", "live_", "flash_")
+
 
 @dataclass(frozen=True, slots=True)
 class ExportBundle:
@@ -28,6 +31,18 @@ class ExportBundle:
     video: ValidatedFile
     metadata_file: ValidatedFile | None
     thumbnail_file: ValidatedFile | None
+    priority: int = 0
+    route_tag: str = "all"
+
+
+def detect_priority_and_route(video_path: Path, inbox_root: Path) -> tuple[int, str]:
+    """Derive Breaking News priority and smart channel route tag from folder/filename."""
+    parent = video_path.parent.resolve()
+    root = inbox_root.resolve()
+    route_tag = parent.name.lower() if parent != root else "all"
+    lower_name = video_path.name.lower()
+    is_urgent = route_tag in {"breaking", "urgent"} or lower_name.startswith(HIGH_PRIORITY_PREFIXES)
+    return (10 if is_urgent else 0), route_tag
 
 
 def wait_until_file_stable(path: Path, stability_seconds: float, max_wait: float = 60.0) -> bool:
@@ -61,17 +76,28 @@ def quarantine_file(file_path: Path, quarantine_dir: Path, reason: str) -> Path:
     return target
 
 
+def _iter_inbox_video_candidates(inbox_dir: Path) -> list[Path]:
+    """Return video files in inbox root and 1-level route subfolders (e.g. inbox/sports/)."""
+    candidates: list[Path] = []
+    for entry in sorted(inbox_dir.iterdir()):
+        if entry.is_file() and entry.suffix.lower() in ALLOWED_VIDEO_EXTENSIONS:
+            candidates.append(entry)
+        elif entry.is_dir() and not entry.name.startswith("."):
+            for sub in sorted(entry.iterdir()):
+                if sub.is_file() and sub.suffix.lower() in ALLOWED_VIDEO_EXTENSIONS:
+                    candidates.append(sub)
+    return candidates
+
+
 def discover_ready_bundles(settings: Settings) -> list[ExportBundle]:
-    """Scan inbox directory for complete, validated video export bundles."""
+    """Scan inbox (and route subfolders) for validated, quality-checked export bundles.
+
+    Breaking/urgent videos are sorted first so they jump ahead in the queue.
+    """
     settings.ensure_directories()
     bundles: list[ExportBundle] = []
 
-    for entry in sorted(settings.inbox_dir.iterdir()):
-        if not entry.is_file():
-            continue
-        if entry.suffix.lower() not in ALLOWED_VIDEO_EXTENSIONS:
-            continue
-
+    for entry in _iter_inbox_video_candidates(settings.inbox_dir):
         if not wait_until_file_stable(entry, settings.file_stability_seconds):
             logger.info("file_still_exporting_skipped", file=entry.name)
             continue
@@ -84,16 +110,18 @@ def discover_ready_bundles(settings: Settings) -> list[ExportBundle]:
                 max_image_size_mb=settings.max_image_size_mb,
                 max_text_size_kb=settings.max_text_size_kb,
             )
-        except FileValidationError as exc:
+            probe_video_quality(validated_video.path)
+        except (FileValidationError, MediaQualityError) as exc:
             quarantine_file(entry, settings.quarantine_dir, str(exc))
             continue
 
         stem = entry.stem
+        parent_dir = entry.parent
         metadata_file: ValidatedFile | None = None
         thumbnail_file: ValidatedFile | None = None
 
         for ext in ALLOWED_TEXT_EXTENSIONS:
-            candidate = settings.inbox_dir / f"{stem}{ext}"
+            candidate = parent_dir / f"{stem}{ext}"
             if candidate.is_file():
                 try:
                     metadata_file = validate_incoming_file(
@@ -107,7 +135,7 @@ def discover_ready_bundles(settings: Settings) -> list[ExportBundle]:
                 break
 
         for ext in ALLOWED_IMAGE_EXTENSIONS:
-            candidate = settings.inbox_dir / f"{stem}{ext}"
+            candidate = parent_dir / f"{stem}{ext}"
             if candidate.is_file():
                 try:
                     thumbnail_file = validate_incoming_file(
@@ -120,13 +148,18 @@ def discover_ready_bundles(settings: Settings) -> list[ExportBundle]:
                     quarantine_file(candidate, settings.quarantine_dir, str(exc))
                 break
 
+        priority, route_tag = detect_priority_and_route(validated_video.path, settings.inbox_dir)
         bundles.append(
             ExportBundle(
                 stem=stem,
                 video=validated_video,
                 metadata_file=metadata_file,
                 thumbnail_file=thumbnail_file,
+                priority=priority,
+                route_tag=route_tag,
             )
         )
 
+    # Sort Breaking News (priority=10) ahead of normal videos (priority=0)
+    bundles.sort(key=lambda b: (-b.priority, b.stem))
     return bundles

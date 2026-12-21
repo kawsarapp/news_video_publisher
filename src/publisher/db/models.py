@@ -83,6 +83,8 @@ class VideoJob(Base):
     status: Mapped[JobStatus] = mapped_column(
         Enum(JobStatus, name="job_status"), default=JobStatus.PENDING, nullable=False
     )
+    priority: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    route_tag: Mapped[str] = mapped_column(String(64), default="all", nullable=False)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     retry_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
@@ -174,6 +176,7 @@ class ConnectedAccount(Base):
     email: Mapped[str | None] = mapped_column(String(255), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     privacy_status: Mapped[str] = mapped_column(String(32), default="unlisted", nullable=False)
+    route_tag: Mapped[str] = mapped_column(String(64), default="all", nullable=False)
     credentials_path: Mapped[str] = mapped_column(Text, nullable=False)
 
     created_at: Mapped[datetime] = mapped_column(

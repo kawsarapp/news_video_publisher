@@ -27,4 +27,4 @@ def test_deterministic_fallback_preserves_editor_text() -> None:
     seo = build_deterministic_seo(note, "news_001")
     assert seo.title.startswith("রাজধানীতে")
     assert seo.playlist_key == "general_news"
-    assert "#News" in seo.hashtags
+    assert "#BanglaNews" in seo.hashtags

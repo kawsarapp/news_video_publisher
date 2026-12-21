@@ -84,6 +84,8 @@ async def enqueue_discovered_bundles(settings: Settings) -> tuple[int, int]:
                     sha256_hash=bundle.video.sha256,
                     file_size_bytes=bundle.video.size_bytes,
                     editor_raw_text=raw_text,
+                    priority=bundle.priority,
+                    route_tag=bundle.route_tag,
                     status=JobStatus.PENDING,
                 )
                 session.add(job)

@@ -67,14 +67,34 @@ def build_active_uploaders(settings: Settings) -> list[BaseUploader]:
     return uploaders or [DryRunUploader(Platform.YOUTUBE)]
 
 
+def filter_accounts_by_route(
+    accounts: list[ConnectedAccount],
+    route_tag: str,
+) -> list[ConnectedAccount]:
+    """Route a video to matching channels/pages (or all active accounts when route='all')."""
+    tag = (route_tag or "all").strip().lower()
+    if tag == "all":
+        return accounts
+    matched = [
+        a for a in accounts if (a.route_tag or "all").strip().lower() in {"all", tag}
+    ]
+    return matched or accounts
+
+
 def build_uploaders_from_accounts(
     accounts: list[ConnectedAccount],
     settings: Settings,
+    *,
+    route_tag: str = "all",
 ) -> list[tuple[str, BaseUploader]]:
     """Build labeled live uploaders from active ConnectedAccount DB rows."""
+    routed = filter_accounts_by_route(accounts, route_tag)
     if settings.dry_run:
-        if accounts:
-            return [(f"{a.platform.value}:{a.account_name}", DryRunUploader(a.platform)) for a in accounts]
+        if routed:
+            return [
+                (f"{a.platform.value}:{a.account_name}", DryRunUploader(a.platform))
+                for a in routed
+            ]
         return [
             ("youtube:dryrun", DryRunUploader(Platform.YOUTUBE)),
             ("facebook:dryrun", DryRunUploader(Platform.FACEBOOK)),
@@ -83,7 +103,7 @@ def build_uploaders_from_accounts(
     labeled: list[tuple[str, BaseUploader]] = []
     yt_secret = Path(settings.youtube_client_secret_path or "./secrets/youtube_client_secret.json")
 
-    for acct in accounts:
+    for acct in routed:
         cred_path = Path(acct.credentials_path)
         if not cred_path.is_file():
             continue
@@ -155,7 +175,9 @@ async def process_video_job(ctx: dict[str, Any], job_id: str) -> str:
         settings=settings,
     )
 
-    labeled_uploaders = build_uploaders_from_accounts(list(active_accounts), settings)
+    labeled_uploaders = build_uploaders_from_accounts(
+        list(active_accounts), settings, route_tag=job.route_tag
+    )
     labels = [lbl for lbl, _ in labeled_uploaders]
     uploaders = [u for _, u in labeled_uploaders]
     await set_job_progress(
