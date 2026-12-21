@@ -40,7 +40,7 @@ def test_upsert_env_and_count_files(tmp_path: Path) -> None:
 
     (tmp_path / ".gitkeep").write_text("", encoding="utf-8")
     (tmp_path / "video.mp4").write_bytes(b"123")
-    assert _count_files(tmp_path) == 2  # .env + video.mp4, ignores .gitkeep
+    assert _count_files(tmp_path) == 1  # counts video.mp4, ignores dotfiles (.env, .gitkeep)
 
 
 def test_connection_badges_never_leak_secrets(tmp_path: Path) -> None:
