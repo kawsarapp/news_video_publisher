@@ -11,7 +11,7 @@ from arq.connections import RedisSettings
 from sqlalchemy import select
 
 from publisher.ai.seo_engine import generate_seo_metadata
-from publisher.config import get_settings
+from publisher.config import Settings, get_settings
 from publisher.db.models import (
     AuditLog,
     JobStatus,
@@ -21,7 +21,10 @@ from publisher.db.models import (
     VideoJob,
 )
 from publisher.db.session import create_engine, create_session_factory, session_scope
-from publisher.uploaders.base import DryRunUploader
+from publisher.notifications.telegram import send_telegram_alert
+from publisher.uploaders.base import BaseUploader, DryRunUploader
+from publisher.uploaders.facebook import FacebookUploader
+from publisher.uploaders.youtube import YouTubeUploader
 
 logger = structlog.get_logger(__name__)
 
@@ -32,6 +35,33 @@ async def is_system_paused(redis: Any) -> bool:
     """Return True if the emergency kill switch is active in Redis."""
     value = await redis.get(KILL_SWITCH_KEY)
     return value in (b"1", "1", True)
+
+
+def build_active_uploaders(settings: Settings) -> list[BaseUploader]:
+    """Return configured live uploaders when DRY_RUN=false, else safe DryRunUploaders."""
+    if settings.dry_run:
+        return [DryRunUploader(Platform.YOUTUBE), DryRunUploader(Platform.FACEBOOK)]
+
+    uploaders: list[BaseUploader] = []
+    if settings.youtube_client_secret_path and settings.youtube_token_path:
+        secret_p = Path(settings.youtube_client_secret_path)
+        token_p = Path(settings.youtube_token_path)
+        if secret_p.is_file() and token_p.is_file():
+            uploaders.append(
+                YouTubeUploader(
+                    client_secret_path=secret_p,
+                    token_path=token_p,
+                    privacy_status=settings.youtube_privacy_status,
+                )
+            )
+    if settings.facebook_page_id and settings.facebook_page_access_token:
+        uploaders.append(
+            FacebookUploader(
+                page_id=settings.facebook_page_id,
+                page_access_token=settings.facebook_page_access_token,
+            )
+        )
+    return uploaders or [DryRunUploader(Platform.YOUTUBE)]
 
 
 async def process_video_job(ctx: dict[str, Any], job_id: str) -> str:
@@ -66,8 +96,8 @@ async def process_video_job(ctx: dict[str, Any], job_id: str) -> str:
         settings=settings,
     )
 
-    target_platforms = [Platform.YOUTUBE, Platform.FACEBOOK]
-    uploaders = [DryRunUploader(p) for p in target_platforms]
+    uploaders = build_active_uploaders(settings)
+    target_platforms = [u.platform for u in uploaders]
 
     results = await asyncio.gather(
         *[
@@ -87,6 +117,7 @@ async def process_video_job(ctx: dict[str, Any], job_id: str) -> str:
         job.seo_payload = seo.model_dump()
 
         failures = 0
+        uploaded_urls: list[str] = []
         for platform, outcome in zip(target_platforms, results, strict=True):
             if isinstance(outcome, Exception):
                 failures += 1
@@ -100,6 +131,8 @@ async def process_video_job(ctx: dict[str, Any], job_id: str) -> str:
                     )
                 )
             else:
+                if outcome.remote_url:
+                    uploaded_urls.append(f"{platform.value}: {outcome.remote_url}")
                 session.add(
                     PlatformUpload(
                         job_id=job.id,
@@ -126,6 +159,16 @@ async def process_video_job(ctx: dict[str, Any], job_id: str) -> str:
                 message=f"Job finished with status={job.status.value}",
                 details={"failures": failures, "dry_run": settings.dry_run},
             )
+        )
+
+    if settings.telegram_bot_token and settings.telegram_admin_chat_id:
+        summary = f"[{job.status.value.upper()}] {seo.title}"
+        if uploaded_urls:
+            summary += "\n" + "\n".join(uploaded_urls)
+        await send_telegram_alert(
+            bot_token=settings.telegram_bot_token,
+            chat_id=settings.telegram_admin_chat_id,
+            message=summary,
         )
 
     return job.status.value

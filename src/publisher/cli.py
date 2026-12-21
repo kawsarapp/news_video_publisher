@@ -173,6 +173,43 @@ def test_seo(
     typer.echo(seo.model_dump_json(indent=2))
 
 
+@app.command("test-upload-youtube")
+def test_upload_youtube(
+    video: str = typer.Argument(..., help="Path to a local .mp4/.mov/.mkv file inside inbox."),
+    note: str = typer.Option(
+        "নিউজ ভিডিও অটোমেশন টেস্ট আপলোড।",
+        "--note",
+        help="Editor title/caption used for AI SEO.",
+    ),
+) -> None:
+    """Run a safe UNLISTED YouTube upload test with live AI SEO (no public post)."""
+    from pathlib import Path
+
+    from publisher.ai.seo_engine import generate_seo_metadata
+    from publisher.security.validator import validate_incoming_file
+    from publisher.uploaders.youtube import YouTubeUploader
+
+    settings = get_settings()
+    configure_logging(settings.log_level, settings.log_dir)
+
+    video_path = Path(video).resolve()
+    validate_incoming_file(video_path, video_path.parent)
+
+    uploader = YouTubeUploader(
+        client_secret_path=Path(settings.youtube_client_secret_path),
+        token_path=Path(settings.youtube_token_path),
+        privacy_status="unlisted",
+    )
+
+    async def _run() -> None:
+        seo = await generate_seo_metadata(note, video_path.stem, settings)
+        typer.echo(f"AI Title: {seo.title}")
+        result = await uploader.upload(video_path=video_path, seo=seo)
+        typer.echo(f"[OK] Uploaded (UNLISTED): {result.remote_url}")
+
+    asyncio.run(_run())
+
+
 @app.command("check-youtube")
 def check_youtube() -> None:
     """Verify YouTube OAuth token by fetching your channel title and playlists (read-only)."""

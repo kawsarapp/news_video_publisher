@@ -63,6 +63,7 @@ class Settings(BaseSettings):
     # Platform Uploader Credentials
     youtube_client_secret_path: str = ""
     youtube_token_path: str = ""
+    youtube_privacy_status: Literal["private", "unlisted", "public"] = "unlisted"
     facebook_page_id: str = ""
     facebook_page_access_token: str = ""
     tiktok_access_token: str = ""
