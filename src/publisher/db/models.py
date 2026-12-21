@@ -33,12 +33,14 @@ class JobStatus(StrEnum):
     PENDING = "pending"
     VALIDATING = "validating"
     QUARANTINED = "quarantined"
+    PENDING_APPROVAL = "pending_approval"
     SEO_PROCESSING = "seo_processing"
     READY = "ready"
     UPLOADING = "uploading"
     COMPLETED = "completed"
     PARTIAL_FAILED = "partial_failed"
     FAILED = "failed"
+    DLQ = "dlq"
     PAUSED = "paused"
 
 
@@ -47,6 +49,8 @@ class Platform(StrEnum):
     FACEBOOK = "facebook"
     TIKTOK = "tiktok"
     X = "x"
+    INSTAGRAM = "instagram"
+    TELEGRAM_CHANNEL = "telegram_channel"
     R2_ARCHIVE = "r2_archive"
 
 
@@ -85,6 +89,11 @@ class VideoJob(Base):
     )
     priority: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     route_tag: Mapped[str] = mapped_column(String(64), default="all", nullable=False)
+    editor_name: Mapped[str] = mapped_column(String(100), default="default_editor", nullable=False)
+    approval_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    scheduled_for: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    shorts_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    srt_path: Mapped[str | None] = mapped_column(Text, nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     retry_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
@@ -122,6 +131,9 @@ class PlatformUpload(Base):
     remote_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     remote_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    views_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    likes_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    comments_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(
@@ -184,4 +196,21 @@ class ConnectedAccount(Base):
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False
+    )
+
+
+class DashboardUser(Base):
+    """Role-Based Access Control (RBAC) user account for local dashboard."""
+
+    __tablename__ = "dashboard_users"
+
+    id: Mapped[str] = mapped_column(
+        String(36), primary_key=True, default=lambda: str(uuid.uuid4())
+    )
+    username: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    role: Mapped[str] = mapped_column(String(20), default="editor", nullable=False)
+    password_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, nullable=False
     )

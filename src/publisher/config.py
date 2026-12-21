@@ -68,6 +68,17 @@ class Settings(BaseSettings):
     facebook_page_access_token: str = ""
     tiktok_access_token: str = ""
     x_api_key: str = ""
+    telegram_channel_id: str = ""
+
+    # P2 / P3 Automation Toggles
+    enable_whisper_stt: bool = True
+    enable_auto_thumbnail: bool = True
+    enable_auto_shorts: bool = False
+    enable_compliance_approval: bool = True
+    drip_interval_minutes: int = Field(default=0, ge=0, le=240)
+    youtube_first_comment_template: str = ""
+    dashboard_auth_enabled: bool = False
+    dashboard_session_secret: str = "change-me-in-production"
 
     def ensure_directories(self) -> None:
         """Create required pipeline directories if missing."""

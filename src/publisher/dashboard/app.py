@@ -20,9 +20,11 @@ from sqlalchemy.orm import selectinload
 
 from publisher.ai.schemas import SEOOutput
 from publisher.ai.seo_engine import ALLOWED_PLAYLIST_KEYS, generate_seo_metadata
+from publisher.analytics_sync import sync_youtube_performance_metrics
 from publisher.config import Settings, get_settings
 from publisher.dashboard.accounts_routes import build_accounts_router
 from publisher.dashboard.analytics import compute_analytics, get_jobs_progress, mask_secret
+from publisher.dashboard.sla import compute_editor_sla_report
 from publisher.db.models import AuditLog, JobStatus, VideoJob
 from publisher.db.session import create_engine, create_session_factory, session_scope
 from publisher.notifications.telegram import send_telegram_alert
@@ -217,6 +219,61 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
             await engine.dispose()
         data["max_daily_uploads"] = settings.max_daily_uploads
         return data
+
+    @app.post("/api/analytics/sync-youtube")
+    async def api_sync_youtube_metrics() -> dict[str, Any]:
+        settings = _cfg()
+        engine = create_engine(settings.database_url)
+        try:
+            factory = create_session_factory(engine)
+            async with session_scope(factory) as session:
+                res = await sync_youtube_performance_metrics(session, settings)
+        finally:
+            await engine.dispose()
+        return {"ok": True, **res}
+
+    @app.get("/api/sla")
+    async def api_editor_sla(days: int = Query(default=7, ge=1, le=90)) -> dict[str, Any]:
+        settings = _cfg()
+        engine = create_engine(settings.database_url)
+        try:
+            factory = create_session_factory(engine)
+            async with session_scope(factory) as session:
+                return await compute_editor_sla_report(session, days=days)
+        finally:
+            await engine.dispose()
+
+    @app.post("/api/jobs/{job_id}/approve")
+    async def api_approve_job(job_id: str) -> dict[str, Any]:
+        """Chief approves a sensitive news job held in PENDING_APPROVAL and enqueues it."""
+        settings = _cfg()
+        engine = create_engine(settings.database_url)
+        try:
+            factory = create_session_factory(engine)
+            async with session_scope(factory) as session:
+                res = await session.execute(select(VideoJob).where(VideoJob.id == job_id))
+                job = res.scalar_one_or_none()
+                if job is None:
+                    raise HTTPException(status_code=404, detail="Job not found")
+                job.status = JobStatus.PENDING
+                job.approval_reason = "APPROVED"
+                session.add(
+                    AuditLog(
+                        event_type="job_approved",
+                        job_id=job.id,
+                        actor="chief",
+                        message=f"Chief approved sensitive job {job.bundle_name}",
+                    )
+                )
+        finally:
+            await engine.dispose()
+
+        redis_pool = await create_pool(RedisSettings.from_dsn(settings.redis_url))
+        try:
+            await redis_pool.enqueue_job("process_video_job", job_id)
+        finally:
+            await redis_pool.close()
+        return {"ok": True, "job_id": job_id}
 
     @app.get("/api/jobs")
     async def api_jobs(

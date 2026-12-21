@@ -24,7 +24,12 @@ from publisher.db.models import (
     VideoJob,
 )
 from publisher.db.session import create_engine, create_session_factory, session_scope
+from publisher.media.shorts import convert_to_vertical_short
+from publisher.media.thumbnailer import generate_auto_thumbnail
+from publisher.media.transcriber import transcribe_video
 from publisher.notifications.telegram import send_telegram_alert
+from publisher.queue.retry_policy import classify_error_for_retry
+from publisher.security.compliance import find_sensitive_keywords
 from publisher.uploaders.base import BaseUploader, DryRunUploader
 from publisher.uploaders.facebook import FacebookUploader
 from publisher.uploaders.youtube import YouTubeUploader
@@ -159,6 +164,35 @@ async def process_video_job(ctx: dict[str, Any], job_id: str) -> str:
             )
         ).scalars().all()
 
+        # Compliance 2-step approval gate for sensitive/legal news
+        if (
+            settings.enable_compliance_approval
+            and job.approval_reason != "APPROVED"
+            and (matched := find_sensitive_keywords(f"{job.bundle_name} {job.editor_raw_text}"))
+        ):
+            job.status = JobStatus.PENDING_APPROVAL
+            job.approval_reason = f"Sensitive keywords: {', '.join(matched[:5])}"
+            session.add(
+                AuditLog(
+                    event_type="job_held_for_approval",
+                    severity="WARNING",
+                    job_id=job.id,
+                    message=f"Held {job.bundle_name} for Chief approval ({job.approval_reason})",
+                )
+            )
+            await set_job_progress(redis, job_id, percent=15, stage="Pending Chief Approval")
+            if settings.telegram_bot_token and settings.telegram_admin_chat_id:
+                await send_telegram_alert(
+                    bot_token=settings.telegram_bot_token,
+                    chat_id=settings.telegram_admin_chat_id,
+                    message=(
+                        f"[APPROVAL NEEDED] {job.bundle_name}\n"
+                        f"Reason: {job.approval_reason}\n"
+                        "Approve in dashboard: http://127.0.0.1:8787"
+                    ),
+                )
+            return "pending_approval"
+
         job.status = JobStatus.SEO_PROCESSING
         session.add(
             AuditLog(
@@ -168,9 +202,45 @@ async def process_video_job(ctx: dict[str, Any], job_id: str) -> str:
             )
         )
 
-    await set_job_progress(redis, job_id, percent=20, stage="Generating AI SEO")
+    video_path = Path(job.video_path)
+    editor_text = job.editor_raw_text
+
+    # #1 Auto Whisper Speech-to-Text when editor note is missing
+    srt_path_str = job.srt_path
+    if settings.enable_whisper_stt and not editor_text.strip() and video_path.is_file():
+        await set_job_progress(redis, job_id, percent=15, stage="Transcribing audio (Whisper)")
+        transcript = await transcribe_video(
+            video_path,
+            openai_api_key=settings.ai_api_key if settings.ai_provider == "openai" else "",
+        )
+        if transcript and transcript.text:
+            editor_text = transcript.text
+            if transcript.srt_content:
+                srt_file = video_path.with_suffix(".srt")
+                srt_file.write_text(transcript.srt_content, encoding="utf-8")
+                srt_path_str = str(srt_file)
+
+    # #2 Auto Thumbnail frame picker when thumbnail is missing
+    thumb_path = Path(job.thumbnail_path) if job.thumbnail_path else None
+    if (
+        settings.enable_auto_thumbnail
+        and video_path.is_file()
+        and (thumb_path is None or not thumb_path.is_file())
+    ):
+        await set_job_progress(redis, job_id, percent=25, stage="Picking sharp thumbnail")
+        thumb_path = generate_auto_thumbnail(video_path, video_path.with_suffix(".auto.jpg"))
+
+    # #3 Optional 9:16 Vertical Shorts converter
+    shorts_path_str = job.shorts_path
+    if settings.enable_auto_shorts and video_path.is_file() and not shorts_path_str:
+        await set_job_progress(redis, job_id, percent=35, stage="Rendering 9:16 Short")
+        short_out = convert_to_vertical_short(video_path, video_path.with_suffix(".short.mp4"))
+        if short_out is not None:
+            shorts_path_str = str(short_out)
+
+    await set_job_progress(redis, job_id, percent=45, stage="Generating AI SEO")
     seo = await generate_seo_metadata(
-        editor_text=job.editor_raw_text,
+        editor_text=editor_text,
         fallback_title=job.bundle_name,
         settings=settings,
     )
@@ -190,19 +260,27 @@ async def process_video_job(ctx: dict[str, Any], job_id: str) -> str:
     results = await asyncio.gather(
         *[
             uploader.upload(
-                video_path=Path(job.video_path),
+                video_path=video_path,
                 seo=seo,
-                thumbnail_path=Path(job.thumbnail_path) if job.thumbnail_path else None,
+                thumbnail_path=thumb_path,
             )
             for uploader in uploaders
         ],
         return_exceptions=True,
     )
 
+    retry_delay = 0
+    send_to_dlq = False
     async with session_scope(session_factory) as session:
         result = await session.execute(select(VideoJob).where(VideoJob.id == job_id))
         job = result.scalar_one()
         job.seo_payload = seo.model_dump()
+        if thumb_path is not None:
+            job.thumbnail_path = str(thumb_path)
+        if srt_path_str:
+            job.srt_path = srt_path_str
+        if shorts_path_str:
+            job.shorts_path = shorts_path_str
 
         failures = 0
         uploaded_urls: list[str] = []
@@ -211,6 +289,11 @@ async def process_video_job(ctx: dict[str, Any], job_id: str) -> str:
             platform = uploader.platform
             if isinstance(outcome, Exception):
                 failures += 1
+                decision = classify_error_for_retry(outcome, attempt=job.retry_count)
+                if decision.send_to_dlq:
+                    send_to_dlq = True
+                elif decision.should_retry:
+                    retry_delay = max(retry_delay, decision.delay_seconds)
                 if platform not in recorded_platforms:
                     recorded_platforms.add(platform)
                     session.add(
@@ -240,6 +323,8 @@ async def process_video_job(ctx: dict[str, Any], job_id: str) -> str:
 
         if failures == 0:
             job.status = JobStatus.COMPLETED
+        elif send_to_dlq and failures == len(uploaders):
+            job.status = JobStatus.DLQ
         elif failures < len(uploaders):
             job.status = JobStatus.PARTIAL_FAILED
         else:
@@ -256,6 +341,7 @@ async def process_video_job(ctx: dict[str, Any], job_id: str) -> str:
                     "dry_run": settings.dry_run,
                     "targets": labels,
                     "urls": uploaded_urls,
+                    "next_retry_sec": retry_delay,
                 },
             )
         )

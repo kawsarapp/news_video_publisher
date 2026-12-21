@@ -50,10 +50,103 @@ def init_db() -> None:
                     "ALTER TABLE connected_accounts ADD COLUMN IF NOT EXISTS route_tag VARCHAR(64) NOT NULL DEFAULT 'all'"
                 )
             )
+            for stmt in (
+                "ALTER TYPE job_status ADD VALUE IF NOT EXISTS 'pending_approval'",
+                "ALTER TYPE job_status ADD VALUE IF NOT EXISTS 'dlq'",
+                "ALTER TYPE platform_name ADD VALUE IF NOT EXISTS 'instagram'",
+                "ALTER TYPE platform_name ADD VALUE IF NOT EXISTS 'telegram_channel'",
+                "ALTER TABLE video_jobs ADD COLUMN IF NOT EXISTS editor_name VARCHAR(100) NOT NULL DEFAULT 'default_editor'",
+                "ALTER TABLE video_jobs ADD COLUMN IF NOT EXISTS approval_reason TEXT",
+                "ALTER TABLE video_jobs ADD COLUMN IF NOT EXISTS scheduled_for TIMESTAMPTZ",
+                "ALTER TABLE video_jobs ADD COLUMN IF NOT EXISTS shorts_path TEXT",
+                "ALTER TABLE video_jobs ADD COLUMN IF NOT EXISTS srt_path TEXT",
+                "ALTER TABLE platform_uploads ADD COLUMN IF NOT EXISTS views_count INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE platform_uploads ADD COLUMN IF NOT EXISTS likes_count INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE platform_uploads ADD COLUMN IF NOT EXISTS comments_count INTEGER NOT NULL DEFAULT 0",
+            ):
+                await conn.execute(text(stmt))
         await engine.dispose()
 
     asyncio.run(_run())
     typer.echo("Database schema initialized & migrated successfully.")
+
+
+@app.command("sync-metrics")
+def sync_metrics() -> None:
+    """Sync live YouTube Views, Likes, and Comments into PostgreSQL."""
+    from publisher.analytics_sync import sync_youtube_performance_metrics
+    from publisher.db.session import create_session_factory, session_scope
+
+    settings = get_settings()
+
+    async def _run() -> dict[str, int]:
+        engine = create_engine(settings.database_url)
+        factory = create_session_factory(engine)
+        try:
+            async with session_scope(factory) as session:
+                return await sync_youtube_performance_metrics(session, settings)
+        finally:
+            await engine.dispose()
+
+    res = asyncio.run(_run())
+    typer.echo(f"Synced YouTube metrics: checked={res['checked']}, updated={res['updated']}")
+
+
+@app.command("make-short")
+def make_short(
+    video: str = typer.Argument(..., help="Source 16:9 video path."),
+    output: str = typer.Argument(..., help="Destination 9:16 vertical .mp4 path."),
+) -> None:
+    """Convert a 16:9 news video into a head-safe 9:16 vertical Shorts/Reels clip."""
+    from pathlib import Path
+
+    from publisher.media.shorts import convert_to_vertical_short
+
+    res = convert_to_vertical_short(Path(video), Path(output))
+    if res is None:
+        typer.echo("[ERROR] Conversion failed.")
+        raise typer.Exit(code=1)
+    typer.echo(f"[OK] Created vertical Short: {res}")
+
+
+@app.command("create-user")
+def create_user(
+    username: str = typer.Argument(..., help="Dashboard username."),
+    role: str = typer.Option("editor", "--role", help="Role: editor | chief | admin."),
+) -> None:
+    """Create an RBAC user for the local dashboard (hidden password prompt)."""
+    import getpass
+
+    from publisher.db.models import DashboardUser
+    from publisher.db.session import create_session_factory, session_scope
+    from publisher.security.rbac import UserRole, hash_password
+
+    parsed_role = UserRole(role.lower())
+    pw = getpass.getpass("Password (hidden): ").strip()
+    if len(pw) < 6:
+        typer.echo("[ERROR] Password must be at least 6 characters.")
+        raise typer.Exit(code=1)
+
+    settings = get_settings()
+
+    async def _run() -> None:
+        engine = create_engine(settings.database_url)
+        factory = create_session_factory(engine)
+        try:
+            async with session_scope(factory) as session:
+                session.add(
+                    DashboardUser(
+                        username=username.strip(),
+                        role=parsed_role.value,
+                        password_hash=hash_password(pw),
+                        is_active=True,
+                    )
+                )
+        finally:
+            await engine.dispose()
+
+    asyncio.run(_run())
+    typer.echo(f"[OK] Created {parsed_role.value} user: {username}")
 
 
 @app.command("cleanup")
