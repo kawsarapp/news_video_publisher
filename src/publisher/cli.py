@@ -210,6 +210,52 @@ def test_upload_youtube(
     asyncio.run(_run())
 
 
+@app.command("check-r2")
+def check_r2() -> None:
+    """Verify Cloudflare R2 credentials by uploading and deleting a tiny healthcheck object."""
+    import tempfile
+    from pathlib import Path
+
+    from publisher.uploaders.r2 import delete_object_from_r2, upload_file_to_r2
+
+    settings = get_settings()
+    if not (
+        settings.r2_account_id
+        and settings.r2_bucket
+        and settings.r2_access_key_id
+        and settings.r2_secret_access_key
+    ):
+        typer.echo("[ERROR] Missing R2_* settings in .env")
+        raise typer.Exit(code=1)
+
+    with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as tmp:
+        tmp.write("nvp-r2-healthcheck")
+        tmp_path = Path(tmp.name)
+
+    key = "_healthcheck/nvp_probe.txt"
+    try:
+        upload_file_to_r2(
+            local_path=tmp_path,
+            object_key=key,
+            bucket=settings.r2_bucket,
+            account_id=settings.r2_account_id,
+            access_key_id=settings.r2_access_key_id,
+            secret_access_key=settings.r2_secret_access_key,
+            content_type="text/plain",
+        )
+        delete_object_from_r2(
+            object_key=key,
+            bucket=settings.r2_bucket,
+            account_id=settings.r2_account_id,
+            access_key_id=settings.r2_access_key_id,
+            secret_access_key=settings.r2_secret_access_key,
+        )
+    finally:
+        tmp_path.unlink(missing_ok=True)
+
+    typer.echo(f"[OK] Cloudflare R2 read/write/delete verified on bucket: {settings.r2_bucket}")
+
+
 @app.command("check-youtube")
 def check_youtube() -> None:
     """Verify YouTube OAuth token by fetching your channel title and playlists (read-only)."""
