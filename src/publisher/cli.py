@@ -173,6 +173,55 @@ def test_seo(
     typer.echo(seo.model_dump_json(indent=2))
 
 
+@app.command("check-youtube")
+def check_youtube() -> None:
+    """Verify YouTube OAuth token by fetching your channel title and playlists (read-only)."""
+    settings = get_settings()
+    if not settings.youtube_client_secret_path or not settings.youtube_token_path:
+        raise typer.Exit(code=1)
+
+    from pathlib import Path
+
+    import httpx
+
+    from publisher.uploaders.youtube import YouTubeUploader
+
+    uploader = YouTubeUploader(
+        client_secret_path=Path(settings.youtube_client_secret_path),
+        token_path=Path(settings.youtube_token_path),
+    )
+
+    async def _run() -> None:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            token = await uploader._get_access_token(client)
+            headers = {"Authorization": f"Bearer {token}"}
+            ch_resp = await client.get(
+                "https://www.googleapis.com/youtube/v3/channels",
+                params={"part": "snippet", "mine": "true"},
+                headers=headers,
+            )
+            ch_resp.raise_for_status()
+            channels = ch_resp.json().get("items", [])
+            if not channels:
+                typer.echo("Authorized, but no YouTube channel found on this account.")
+                return
+            ch = channels[0]
+            typer.echo(f"Connected Channel : {ch['snippet']['title']} (id={ch['id']})")
+
+            pl_resp = await client.get(
+                "https://www.googleapis.com/youtube/v3/playlists",
+                params={"part": "snippet", "mine": "true", "maxResults": 25},
+                headers=headers,
+            )
+            pl_resp.raise_for_status()
+            playlists = pl_resp.json().get("items", [])
+            typer.echo(f"Playlists found   : {len(playlists)}")
+            for pl in playlists:
+                typer.echo(f"  - {pl['snippet']['title']} => {pl['id']}")
+
+    asyncio.run(_run())
+
+
 @app.command("status")
 def status() -> None:
     """Check configuration safety flags and Redis kill switch status."""
