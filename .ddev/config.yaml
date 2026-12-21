@@ -1,0 +1,15 @@
+name: news-video-publisher
+type: generic
+docroot: ""
+database:
+  type: postgres
+  version: "16"
+disable_settings_management: true
+omit_containers: [dba]
+use_dns_when_possible: true
+composer_version: "2"
+# Host port bindings are intentionally restricted to localhost inside DDEV
+# to maintain zero external attack surface on the local PC.
+additional_hostnames: []
+additional_fqdns: []
+web_environment: []

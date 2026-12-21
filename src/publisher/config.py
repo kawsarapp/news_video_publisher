@@ -1,0 +1,78 @@
+"""Application configuration backed by Pydantic v2 Settings."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Runtime settings loaded from environment variables or `.env`."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    # Safety & environment
+    dry_run: bool = Field(default=True, description="Keep True until fully verified.")
+    environment: Literal["development", "staging", "production"] = "development"
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+
+    # High-speed datastore & queue (matches DDEV defaults)
+    database_url: str = "postgresql+asyncpg://db:db@127.0.0.1:5432/db"
+    redis_url: str = "redis://127.0.0.1:6379/0"
+
+    # Directories
+    inbox_dir: Path = Path("./data/inbox")
+    processing_dir: Path = Path("./data/processing")
+    completed_dir: Path = Path("./data/completed")
+    quarantine_dir: Path = Path("./data/quarantine")
+    log_dir: Path = Path("./data/logs")
+    backup_dir: Path = Path("./data/backups")
+
+    # Security limits
+    max_video_size_mb: int = Field(default=2048, ge=1, le=20480)
+    max_image_size_mb: int = Field(default=15, ge=1, le=100)
+    max_text_size_kb: int = Field(default=64, ge=1, le=1024)
+    file_stability_seconds: float = Field(default=3.0, ge=0.5, le=60.0)
+    max_daily_uploads: int = Field(default=1000, ge=1, le=10000)
+
+    # AI SEO settings
+    ai_provider: Literal["gemini", "openai", "disabled"] = "gemini"
+    ai_model: str = "gemini-2.0-flash"
+    ai_api_key: str = ""
+    ai_timeout_seconds: float = Field(default=25.0, ge=5.0, le=120.0)
+
+    # Telegram notifications & kill switch
+    telegram_bot_token: str = ""
+    telegram_admin_chat_id: str = ""
+
+    # Cloudflare R2 (optional in Phase 1)
+    r2_account_id: str = ""
+    r2_bucket: str = ""
+    r2_access_key_id: str = ""
+    r2_secret_access_key: str = ""
+    r2_backup_bucket: str = ""
+
+    def ensure_directories(self) -> None:
+        """Create required pipeline directories if missing."""
+        for directory in (
+            self.inbox_dir,
+            self.processing_dir,
+            self.completed_dir,
+            self.quarantine_dir,
+            self.log_dir,
+            self.backup_dir,
+        ):
+            directory.mkdir(parents=True, exist_ok=True)
+
+
+def get_settings() -> Settings:
+    """Return a freshly loaded Settings instance."""
+    return Settings()
