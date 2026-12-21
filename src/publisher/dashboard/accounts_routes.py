@@ -1,0 +1,427 @@
+"""Multi-channel OAuth & account management routes (Gmail/YouTube + Facebook Pages)."""
+
+from __future__ import annotations
+
+import json
+import secrets
+import urllib.parse
+from pathlib import Path
+from typing import Any, Literal
+
+import httpx
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import RedirectResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import desc, select
+
+from publisher.accounts import (
+    GOOGLE_AUTH_URL,
+    GOOGLE_SCOPES,
+    discover_facebook_pages,
+    exchange_google_code,
+    load_google_client_creds,
+    make_pkce_pair,
+    save_account_secret,
+)
+from publisher.config import Settings, get_settings
+from publisher.db.models import AuditLog, ConnectedAccount, Platform
+from publisher.db.session import create_engine, create_session_factory, session_scope
+
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
+SECRETS_DIR = PROJECT_ROOT / "secrets"
+
+# In-memory PKCE state store for active localhost OAuth handshakes
+_PENDING_OAUTH: dict[str, dict[str, str]] = {}
+
+
+class FacebookConnectRequest(BaseModel):
+    page_name: str = Field(min_length=1, max_length=255)
+    page_id: str = Field(min_length=3, max_length=128)
+    page_access_token: str = Field(min_length=10)
+
+
+class FacebookDiscoverRequest(BaseModel):
+    user_access_token: str = Field(min_length=10)
+
+
+class AccountUpdateRequest(BaseModel):
+    is_active: bool | None = None
+    privacy_status: Literal["private", "unlisted", "public"] | None = None
+
+
+def build_accounts_router(settings_override: Settings | None = None) -> APIRouter:
+    """Create FastAPI router for multi-channel YouTube & Facebook account management."""
+    router = APIRouter()
+
+    def _cfg() -> Settings:
+        return settings_override or get_settings()
+
+    @router.get("/api/accounts")
+    async def list_accounts() -> dict[str, Any]:
+        settings = _cfg()
+        engine = create_engine(settings.database_url)
+        try:
+            factory = create_session_factory(engine)
+            async with session_scope(factory) as session:
+                rows = (
+                    await session.execute(
+                        select(ConnectedAccount).order_by(desc(ConnectedAccount.created_at))
+                    )
+                ).scalars().all()
+                items = [
+                    {
+                        "id": a.id,
+                        "platform": a.platform.value,
+                        "account_name": a.account_name,
+                        "external_id": a.external_id,
+                        "email": a.email or "",
+                        "is_active": a.is_active,
+                        "privacy_status": a.privacy_status,
+                        "has_token": Path(a.credentials_path).is_file(),
+                        "created_at": a.created_at.isoformat(),
+                    }
+                    for a in rows
+                ]
+        finally:
+            await engine.dispose()
+        return {"items": items}
+
+    @router.get("/api/oauth/google/start")
+    async def google_oauth_start(request: Request) -> RedirectResponse:
+        """Start 1-click Sign in with Google OAuth (multi-channel, offline refresh token)."""
+        settings = _cfg()
+        secret_path = Path(
+            settings.youtube_client_secret_path or str(SECRETS_DIR / "youtube_client_secret.json")
+        )
+        if not secret_path.is_file():
+            raise HTTPException(
+                status_code=400,
+                detail="Missing secrets/youtube_client_secret.json. Configure Google OAuth first.",
+            )
+
+        client_id, _ = load_google_client_creds(secret_path)
+        state = secrets.token_urlsafe(24)
+        verifier, challenge = make_pkce_pair()
+        base = str(request.base_url).rstrip("/")
+        redirect_uri = f"{base}/api/oauth/google/callback"
+        _PENDING_OAUTH[state] = {"verifier": verifier, "redirect_uri": redirect_uri}
+
+        query = urllib.parse.urlencode(
+            {
+                "client_id": client_id,
+                "redirect_uri": redirect_uri,
+                "response_type": "code",
+                "scope": " ".join(GOOGLE_SCOPES),
+                "access_type": "offline",
+                "prompt": "consent select_account",
+                "state": state,
+                "code_challenge": challenge,
+                "code_challenge_method": "S256",
+            }
+        )
+        return RedirectResponse(url=f"{GOOGLE_AUTH_URL}?{query}", status_code=302)
+
+    @router.get("/api/oauth/google/callback")
+    async def google_oauth_callback(
+        code: str = "",
+        state: str = "",
+        error: str = "",
+    ) -> RedirectResponse:
+        """Handle Google OAuth callback, persist offline refresh token & YouTube channels."""
+        if error or not code or state not in _PENDING_OAUTH:
+            return RedirectResponse(url="/?oauth_error=google_denied#accounts", status_code=302)
+
+        pending = _PENDING_OAUTH.pop(state)
+        settings = _cfg()
+        secret_path = Path(
+            settings.youtube_client_secret_path or str(SECRETS_DIR / "youtube_client_secret.json")
+        )
+        try:
+            token_data, channels, email = await exchange_google_code(
+                client_secret_path=secret_path,
+                code=code,
+                code_verifier=pending["verifier"],
+                redirect_uri=pending["redirect_uri"],
+            )
+        except (httpx.HTTPError, KeyError, ValueError):
+            return RedirectResponse(url="/?oauth_error=exchange_failed#accounts", status_code=302)
+
+        if not channels:
+            channels = [{"id": email or f"yt-{secrets.token_hex(4)}", "title": email or "YouTube"}]
+
+        engine = create_engine(settings.database_url)
+        try:
+            factory = create_session_factory(engine)
+            async with session_scope(factory) as session:
+                for ch in channels:
+                    existing = (
+                        await session.execute(
+                            select(ConnectedAccount).where(
+                                ConnectedAccount.platform == Platform.YOUTUBE,
+                                ConnectedAccount.external_id == ch["id"],
+                            )
+                        )
+                    ).scalar_one_or_none()
+
+                    if existing is None:
+                        acct = ConnectedAccount(
+                            platform=Platform.YOUTUBE,
+                            account_name=ch["title"],
+                            external_id=ch["id"],
+                            email=email or None,
+                            is_active=True,
+                            privacy_status=settings.youtube_privacy_status,
+                            credentials_path="",
+                        )
+                        session.add(acct)
+                        await session.flush()
+                        cred_file = save_account_secret(SECRETS_DIR, acct.id, token_data)
+                        acct.credentials_path = str(cred_file)
+                    else:
+                        existing.account_name = ch["title"]
+                        if email:
+                            existing.email = email
+                        cred_file = save_account_secret(SECRETS_DIR, existing.id, token_data)
+                        existing.credentials_path = str(cred_file)
+                        existing.is_active = True
+
+                    session.add(
+                        AuditLog(
+                            event_type="youtube_channel_connected",
+                            actor="dashboard",
+                            message=f"Connected YouTube channel {ch['title']} ({ch['id']})",
+                        )
+                    )
+        finally:
+            await engine.dispose()
+
+        return RedirectResponse(url="/?oauth_ok=youtube#accounts", status_code=302)
+
+    @router.post("/api/accounts/facebook/discover")
+    async def facebook_discover(body: FacebookDiscoverRequest) -> dict[str, Any]:
+        """Auto-discover all Facebook Pages from a User Access Token and save them."""
+        try:
+            pages = await discover_facebook_pages(body.user_access_token)
+        except httpx.HTTPError as exc:
+            raise HTTPException(
+                status_code=400, detail=f"Facebook Graph API error: {exc}"
+            ) from exc
+
+        if not pages:
+            raise HTTPException(
+                status_code=400,
+                detail="No Facebook Pages found for this token. Ensure pages_manage_posts scope.",
+            )
+
+        settings = _cfg()
+        saved_names: list[str] = []
+        engine = create_engine(settings.database_url)
+        try:
+            factory = create_session_factory(engine)
+            async with session_scope(factory) as session:
+                for page in pages:
+                    existing = (
+                        await session.execute(
+                            select(ConnectedAccount).where(
+                                ConnectedAccount.platform == Platform.FACEBOOK,
+                                ConnectedAccount.external_id == page["id"],
+                            )
+                        )
+                    ).scalar_one_or_none()
+
+                    payload = {"page_id": page["id"], "page_access_token": page["access_token"]}
+                    if existing is None:
+                        acct = ConnectedAccount(
+                            platform=Platform.FACEBOOK,
+                            account_name=page["name"],
+                            external_id=page["id"],
+                            is_active=True,
+                            privacy_status="public",
+                            credentials_path="",
+                        )
+                        session.add(acct)
+                        await session.flush()
+                        acct.credentials_path = str(save_account_secret(SECRETS_DIR, acct.id, payload))
+                    else:
+                        existing.account_name = page["name"]
+                        existing.credentials_path = str(
+                            save_account_secret(SECRETS_DIR, existing.id, payload)
+                        )
+                        existing.is_active = True
+                    saved_names.append(page["name"])
+                    session.add(
+                        AuditLog(
+                            event_type="facebook_page_connected",
+                            actor="dashboard",
+                            message=f"Connected Facebook Page {page['name']} ({page['id']})",
+                        )
+                    )
+        finally:
+            await engine.dispose()
+        return {"ok": True, "connected_pages": saved_names}
+
+    @router.post("/api/accounts/facebook/connect")
+    async def facebook_connect_single(body: FacebookConnectRequest) -> dict[str, Any]:
+        """Save a single Facebook Page directly with its Page ID and Page Access Token."""
+        settings = _cfg()
+        payload = {
+            "page_id": body.page_id.strip(),
+            "page_access_token": body.page_access_token.strip(),
+        }
+        engine = create_engine(settings.database_url)
+        try:
+            factory = create_session_factory(engine)
+            async with session_scope(factory) as session:
+                existing = (
+                    await session.execute(
+                        select(ConnectedAccount).where(
+                            ConnectedAccount.platform == Platform.FACEBOOK,
+                            ConnectedAccount.external_id == body.page_id.strip(),
+                        )
+                    )
+                ).scalar_one_or_none()
+                if existing is None:
+                    acct = ConnectedAccount(
+                        platform=Platform.FACEBOOK,
+                        account_name=body.page_name.strip(),
+                        external_id=body.page_id.strip(),
+                        is_active=True,
+                        privacy_status="public",
+                        credentials_path="",
+                    )
+                    session.add(acct)
+                    await session.flush()
+                    acct.credentials_path = str(save_account_secret(SECRETS_DIR, acct.id, payload))
+                else:
+                    existing.account_name = body.page_name.strip()
+                    existing.credentials_path = str(
+                        save_account_secret(SECRETS_DIR, existing.id, payload)
+                    )
+                    existing.is_active = True
+                session.add(
+                    AuditLog(
+                        event_type="facebook_page_connected",
+                        actor="dashboard",
+                        message=f"Connected Facebook Page {body.page_name.strip()}",
+                    )
+                )
+        finally:
+            await engine.dispose()
+        return {"ok": True, "page_name": body.page_name.strip()}
+
+    @router.patch("/api/accounts/{account_id}")
+    async def update_account(account_id: str, body: AccountUpdateRequest) -> dict[str, Any]:
+        settings = _cfg()
+        engine = create_engine(settings.database_url)
+        try:
+            factory = create_session_factory(engine)
+            async with session_scope(factory) as session:
+                acct = (
+                    await session.execute(
+                        select(ConnectedAccount).where(ConnectedAccount.id == account_id)
+                    )
+                ).scalar_one_or_none()
+                if acct is None:
+                    raise HTTPException(status_code=404, detail="Account not found")
+                if body.is_active is not None:
+                    acct.is_active = body.is_active
+                if body.privacy_status is not None:
+                    acct.privacy_status = body.privacy_status
+                session.add(
+                    AuditLog(
+                        event_type="account_updated",
+                        actor="dashboard",
+                        message=f"Updated {acct.account_name}: active={acct.is_active}, privacy={acct.privacy_status}",
+                    )
+                )
+        finally:
+            await engine.dispose()
+        return {"ok": True, "id": account_id}
+
+    @router.delete("/api/accounts/{account_id}")
+    async def delete_account(account_id: str) -> dict[str, Any]:
+        settings = _cfg()
+        engine = create_engine(settings.database_url)
+        try:
+            factory = create_session_factory(engine)
+            async with session_scope(factory) as session:
+                acct = (
+                    await session.execute(
+                        select(ConnectedAccount).where(ConnectedAccount.id == account_id)
+                    )
+                ).scalar_one_or_none()
+                if acct is None:
+                    raise HTTPException(status_code=404, detail="Account not found")
+                cred_path = Path(acct.credentials_path)
+                name = acct.account_name
+                await session.delete(acct)
+                session.add(
+                    AuditLog(
+                        event_type="account_disconnected",
+                        severity="WARNING",
+                        actor="dashboard",
+                        message=f"Disconnected {name} ({account_id})",
+                    )
+                )
+            if cred_path.is_file() and str(SECRETS_DIR / "accounts") in str(cred_path.resolve()):
+                cred_path.unlink(missing_ok=True)
+        finally:
+            await engine.dispose()
+        return {"ok": True, "deleted": account_id}
+
+    @router.post("/api/accounts/import-existing-youtube")
+    async def import_existing_youtube() -> dict[str, Any]:
+        """Import the already-authorized secrets/youtube_token.json into ConnectedAccount."""
+        settings = _cfg()
+        secret_p = Path(settings.youtube_client_secret_path or "")
+        token_p = Path(settings.youtube_token_path or "")
+        if not (secret_p.is_file() and token_p.is_file()):
+            raise HTTPException(status_code=400, detail="No existing youtube_token.json found.")
+
+        from publisher.uploaders.youtube import YouTubeUploader
+
+        uploader = YouTubeUploader(client_secret_path=secret_p, token_path=token_p)
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            access_token = await uploader._get_access_token(client)
+            ch_resp = await client.get(
+                "https://www.googleapis.com/youtube/v3/channels",
+                params={"part": "snippet", "mine": "true"},
+                headers={"Authorization": f"Bearer {access_token}"},
+            )
+            ch_resp.raise_for_status()
+            items = ch_resp.json().get("items", [])
+
+        if not items:
+            raise HTTPException(status_code=404, detail="No YouTube channel found on token.")
+
+        ch = items[0]
+        token_data = json.loads(token_p.read_text(encoding="utf-8"))
+        engine = create_engine(settings.database_url)
+        try:
+            factory = create_session_factory(engine)
+            async with session_scope(factory) as session:
+                existing = (
+                    await session.execute(
+                        select(ConnectedAccount).where(
+                            ConnectedAccount.platform == Platform.YOUTUBE,
+                            ConnectedAccount.external_id == ch["id"],
+                        )
+                    )
+                ).scalar_one_or_none()
+                if existing is None:
+                    acct = ConnectedAccount(
+                        platform=Platform.YOUTUBE,
+                        account_name=ch["snippet"]["title"],
+                        external_id=ch["id"],
+                        is_active=True,
+                        privacy_status=settings.youtube_privacy_status,
+                        credentials_path="",
+                    )
+                    session.add(acct)
+                    await session.flush()
+                    acct.credentials_path = str(save_account_secret(SECRETS_DIR, acct.id, token_data))
+        finally:
+            await engine.dispose()
+        return {"ok": True, "channel": ch["snippet"]["title"]}
+
+    return router

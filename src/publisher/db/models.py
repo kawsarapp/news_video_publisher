@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from enum import StrEnum
 
 from sqlalchemy import (
+    Boolean,
     DateTime,
     Enum,
     ForeignKey,
@@ -146,4 +147,38 @@ class AuditLog(Base):
     details: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, nullable=False
+    )
+
+
+class ConnectedAccount(Base):
+    """Persistent multi-channel / multi-page accounts (YouTube, Facebook, TikTok, X).
+
+    Actual OAuth tokens are stored on disk in gitignored `secrets/accounts/<id>.json`
+    with `chmod 600`, never exposed in dashboard API responses.
+    """
+
+    __tablename__ = "connected_accounts"
+    __table_args__ = (
+        UniqueConstraint("platform", "external_id", name="uq_platform_external_id"),
+        Index("ix_connected_accounts_active", "platform", "is_active"),
+    )
+
+    id: Mapped[str] = mapped_column(
+        String(36), primary_key=True, default=lambda: str(uuid.uuid4())
+    )
+    platform: Mapped[Platform] = mapped_column(
+        Enum(Platform, name="platform_name"), nullable=False
+    )
+    account_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    external_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    privacy_status: Mapped[str] = mapped_column(String(32), default="unlisted", nullable=False)
+    credentials_path: Mapped[str] = mapped_column(Text, nullable=False)
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False
     )

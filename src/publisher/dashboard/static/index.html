@@ -212,12 +212,21 @@
       </div>
     </div>
 
+    <div id="live-uploads-banner" class="card" style="display:none; margin-bottom:14px; border-color:rgba(59,130,246,.65); background:rgba(59,130,246,.08);">
+      <div class="section-head" style="margin-bottom:8px;">
+        <h2 style="color:#93c5fd;">Live Active Uploads</h2>
+        <span class="muted mono" style="font-size:0.75rem;">Real-time worker stream</span>
+      </div>
+      <div id="live-uploads-list" style="display:flex; flex-direction:column; gap:8px;"></div>
+    </div>
+
     <div class="tabs">
       <button class="tab-btn active" data-tab="tab-queue">1. Live Queue &amp; Upload</button>
-      <button class="tab-btn" data-tab="tab-analytics">2. Analytics &amp; Quota</button>
-      <button class="tab-btn" data-tab="tab-api">3. API Keys &amp; Settings</button>
-      <button class="tab-btn" data-tab="tab-seo">4. AI SEO Lab</button>
-      <button class="tab-btn" data-tab="tab-ops">5. Backups, Quarantine &amp; Logs</button>
+      <button class="tab-btn" data-tab="tab-accounts">2. Channels &amp; Pages (Multi-Login)</button>
+      <button class="tab-btn" data-tab="tab-analytics">3. Analytics &amp; Quota</button>
+      <button class="tab-btn" data-tab="tab-api">4. API Keys &amp; Settings</button>
+      <button class="tab-btn" data-tab="tab-seo">5. AI SEO Lab</button>
+      <button class="tab-btn" data-tab="tab-ops">6. Backups, Quarantine &amp; Logs</button>
     </div>
 
     <!-- TAB 1: QUEUE & DIRECT UPLOAD -->
@@ -290,7 +299,77 @@
       </div>
     </div>
 
-    <!-- TAB 2: ANALYTICS & QUOTA -->
+    <!-- TAB 2: MULTI-CHANNEL & MULTI-PAGE ACCOUNTS -->
+    <div id="tab-accounts" class="tab-panel">
+      <div class="grid-2" style="margin-bottom:16px;">
+        <section class="card">
+          <div class="section-head">
+            <h2>Google / YouTube Multi-Channel Login</h2>
+            <span class="pill ok">Offline Token (Never Re-Login)</span>
+          </div>
+          <p class="muted" style="font-size:0.83rem; margin-top:0;">
+            Sign in with any Gmail account to permanently connect one or more YouTube channels. Refresh tokens are saved securely on disk (<span class="mono">chmod 600</span>).
+          </p>
+          <div style="display:flex; gap:10px; flex-wrap:wrap;">
+            <a href="/api/oauth/google/start" style="text-decoration:none;">
+              <button type="button" class="primary">+ Sign in with Google (Add Channel)</button>
+            </a>
+            <button type="button" id="btn-import-yt">Import Existing MM Tee Token</button>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="section-head">
+            <h2>Facebook Multi-Page Easy Connect</h2>
+            <span class="pill">Graph API v21.0</span>
+          </div>
+          <div style="margin-bottom:10px;">
+            <label class="kpi-label" for="fb-discover-token">Option A: Auto-Import ALL Your Pages (paste User Access Token)</label>
+            <div style="display:flex; gap:8px;">
+              <input id="fb-discover-token" type="password" placeholder="EAAG... (with pages_manage_posts)" autocomplete="off" />
+              <button type="button" id="btn-fb-discover" class="primary inline-ctrl">Import All Pages</button>
+            </div>
+          </div>
+          <div style="border-top:1px solid var(--border); padding-top:10px;">
+            <label class="kpi-label">Option B: Connect a Single Facebook Page</label>
+            <div class="form-grid">
+              <input id="fb-single-name" type="text" placeholder="Page Name (e.g. Dhaka News)" />
+              <input id="fb-single-id" type="text" placeholder="Page ID" />
+            </div>
+            <div style="display:flex; gap:8px; margin-top:8px;">
+              <input id="fb-single-token" type="password" placeholder="Never-expiring Page Access Token" autocomplete="off" />
+              <button type="button" id="btn-fb-single" class="success inline-ctrl">Add Page</button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <section class="card">
+        <div class="section-head">
+          <h2>Connected Channels &amp; Pages (All Active targets receive parallel uploads)</h2>
+          <button type="button" id="btn-refresh-accts" class="sm">Refresh</button>
+        </div>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>Platform</th>
+                <th>Channel / Page Name</th>
+                <th>Account / External ID</th>
+                <th>Privacy</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="accounts-tbody">
+              <tr><td colspan="6" class="muted">Loading connected channels...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+
+    <!-- TAB 3: ANALYTICS & QUOTA -->
     <div id="tab-analytics" class="tab-panel">
       <div class="grid-2" style="margin-bottom:16px;">
         <section class="card">
@@ -608,8 +687,16 @@
         btn.classList.add("active");
         document.getElementById(btn.dataset.tab).classList.add("active");
         if (btn.dataset.tab === "tab-api") loadMaskedConfig();
+        if (btn.dataset.tab === "tab-accounts") refreshAccounts();
       };
     });
+
+    if (window.location.hash === "#accounts") {
+      document.querySelector('[data-tab="tab-accounts"]').click();
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("oauth_ok")) showToast("Google / YouTube channel connected permanently!");
+      if (params.get("oauth_error")) showToast("Google OAuth error: " + params.get("oauth_error"));
+    }
 
     function openJobModal(job) {
       document.getElementById("edit-job-id").value = job.id;
@@ -681,6 +768,44 @@
     };
 
     function renderJobsTable() {
+      // Update Live Active Uploads banner
+      const activeJobs = latestJobs.filter((j) =>
+        ["pending", "validating", "seo_processing", "ready", "uploading"].includes(j.status)
+      );
+      const banner = document.getElementById("live-uploads-banner");
+      const liveList = document.getElementById("live-uploads-list");
+      liveList.textContent = "";
+      if (activeJobs.length) {
+        banner.style.display = "block";
+        for (const aj of activeJobs) {
+          const row = document.createElement("div");
+          row.className = "log-item";
+          const prog = aj.progress || { percent: 10, stage: aj.status };
+          const top = document.createElement("div");
+          top.style.display = "flex";
+          top.style.justifyContent = "space-between";
+          const t1 = document.createElement("strong");
+          t1.textContent = aj.title;
+          const t2 = document.createElement("span");
+          t2.className = "mono";
+          t2.textContent = (prog.percent || 0) + "% • " + (prog.stage || aj.status);
+          top.appendChild(t1);
+          top.appendChild(t2);
+          const trk = document.createElement("div");
+          trk.className = "prog-track";
+          trk.style.marginTop = "4px";
+          const fl = document.createElement("div");
+          fl.className = "prog-fill";
+          fl.style.width = (prog.percent || 10) + "%";
+          trk.appendChild(fl);
+          row.appendChild(top);
+          row.appendChild(trk);
+          liveList.appendChild(row);
+        }
+      } else {
+        banner.style.display = "none";
+      }
+
       const q = document.getElementById("search-input").value.trim().toLowerCase();
       const tbody = document.getElementById("jobs-tbody");
       tbody.textContent = "";
@@ -1068,9 +1193,146 @@
       }
     }
 
+    async function refreshAccounts() {
+      const res = await fetch("/api/accounts");
+      if (!res.ok) return;
+      const data = await res.json();
+      const tbody = document.getElementById("accounts-tbody");
+      tbody.textContent = "";
+      if (!data.items || !data.items.length) {
+        const tr = document.createElement("tr");
+        const td = document.createElement("td");
+        td.colSpan = 6;
+        td.className = "muted";
+        td.textContent = "No channels saved yet. Click 'Sign in with Google' or 'Import Existing MM Tee Token' above.";
+        tr.appendChild(td);
+        tbody.appendChild(tr);
+        return;
+      }
+      for (const a of data.items) {
+        const tr = document.createElement("tr");
+        const tdPlat = document.createElement("td");
+        tdPlat.appendChild(makePill(a.platform.toUpperCase(), a.platform === "youtube" ? "err" : "ok"));
+
+        const tdName = document.createElement("td");
+        tdName.style.fontWeight = "600";
+        tdName.textContent = a.account_name;
+
+        const tdId = document.createElement("td");
+        tdId.className = "mono muted";
+        tdId.textContent = (a.email ? a.email + " • " : "") + a.external_id;
+
+        const tdPriv = document.createElement("td");
+        if (a.platform === "youtube") {
+          const sel = document.createElement("select");
+          sel.className = "inline-ctrl";
+          for (const optVal of ["unlisted", "private", "public"]) {
+            const o = document.createElement("option");
+            o.value = optVal;
+            o.textContent = optVal;
+            if (optVal === a.privacy_status) o.selected = true;
+            sel.appendChild(o);
+          }
+          sel.onchange = async () => {
+            await fetch("/api/accounts/" + encodeURIComponent(a.id), {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ privacy_status: sel.value }),
+            });
+            showToast("Updated privacy for " + a.account_name);
+          };
+          tdPriv.appendChild(sel);
+        } else {
+          tdPriv.textContent = "page post";
+          tdPriv.className = "muted";
+        }
+
+        const tdSt = document.createElement("td");
+        tdSt.appendChild(makePill(a.is_active ? "ACTIVE" : "PAUSED", a.is_active ? "ok" : "warn"));
+
+        const tdAct = document.createElement("td");
+        const toggleBtn = document.createElement("button");
+        toggleBtn.className = "sm " + (a.is_active ? "" : "success");
+        toggleBtn.textContent = a.is_active ? "Disable" : "Enable";
+        toggleBtn.onclick = async () => {
+          await fetch("/api/accounts/" + encodeURIComponent(a.id), {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ is_active: !a.is_active }),
+          });
+          showToast((a.is_active ? "Disabled " : "Enabled ") + a.account_name);
+          refreshAccounts();
+        };
+        const delBtn = document.createElement("button");
+        delBtn.className = "sm danger";
+        delBtn.style.marginLeft = "6px";
+        delBtn.textContent = "Remove";
+        delBtn.onclick = async () => {
+          await fetch("/api/accounts/" + encodeURIComponent(a.id), { method: "DELETE" });
+          showToast("Removed " + a.account_name);
+          refreshAccounts();
+        };
+        tdAct.appendChild(toggleBtn);
+        tdAct.appendChild(delBtn);
+
+        tr.appendChild(tdPlat);
+        tr.appendChild(tdName);
+        tr.appendChild(tdId);
+        tr.appendChild(tdPriv);
+        tr.appendChild(tdSt);
+        tr.appendChild(tdAct);
+        tbody.appendChild(tr);
+      }
+    }
+
+    document.getElementById("btn-refresh-accts").onclick = refreshAccounts;
+    document.getElementById("btn-import-yt").onclick = async () => {
+      const res = await fetch("/api/accounts/import-existing-youtube", { method: "POST" });
+      const d = await res.json();
+      showToast(res.ok ? "Imported YouTube channel: " + d.channel : "Error: " + (d.detail || "failed"));
+      refreshAccounts();
+    };
+    document.getElementById("btn-fb-discover").onclick = async () => {
+      const tok = document.getElementById("fb-discover-token").value.trim();
+      if (!tok) { showToast("Paste a Facebook User Access Token first."); return; }
+      const res = await fetch("/api/accounts/facebook/discover", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ user_access_token: tok }),
+      });
+      const d = await res.json();
+      if (res.ok) {
+        document.getElementById("fb-discover-token").value = "";
+        showToast("Connected Pages: " + d.connected_pages.join(", "));
+        refreshAccounts();
+      } else {
+        showToast("Error: " + (d.detail || "failed"));
+      }
+    };
+    document.getElementById("btn-fb-single").onclick = async () => {
+      const page_name = document.getElementById("fb-single-name").value.trim();
+      const page_id = document.getElementById("fb-single-id").value.trim();
+      const page_access_token = document.getElementById("fb-single-token").value.trim();
+      if (!page_name || !page_id || !page_access_token) { showToast("Fill Page Name, ID & Token."); return; }
+      const res = await fetch("/api/accounts/facebook/connect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ page_name, page_id, page_access_token }),
+      });
+      if (res.ok) {
+        document.getElementById("fb-single-name").value = "";
+        document.getElementById("fb-single-id").value = "";
+        document.getElementById("fb-single-token").value = "";
+        showToast("Connected Facebook Page: " + page_name);
+        refreshAccounts();
+      } else {
+        showToast("Failed to save Facebook Page.");
+      }
+    };
+
     async function refreshAll() {
       try {
-        await Promise.all([refreshOverview(), refreshJobs(), refreshAnalytics(), refreshLogs(), refreshOps()]);
+        await Promise.all([refreshOverview(), refreshJobs(), refreshAnalytics(), refreshLogs(), refreshOps(), refreshAccounts()]);
         if (!configLoaded) loadMaskedConfig();
       } catch (e) {
         console.error(e);

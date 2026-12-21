@@ -21,6 +21,7 @@ from sqlalchemy.orm import selectinload
 from publisher.ai.schemas import SEOOutput
 from publisher.ai.seo_engine import ALLOWED_PLAYLIST_KEYS, generate_seo_metadata
 from publisher.config import Settings, get_settings
+from publisher.dashboard.accounts_routes import build_accounts_router
 from publisher.dashboard.analytics import compute_analytics, get_jobs_progress, mask_secret
 from publisher.db.models import AuditLog, JobStatus, VideoJob
 from publisher.db.session import create_engine, create_session_factory, session_scope
@@ -139,6 +140,8 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
 
     def _cfg() -> Settings:
         return settings_override or get_settings()
+
+    app.include_router(build_accounts_router(settings_override))
 
     @app.get("/", response_class=HTMLResponse)
     async def index() -> str:

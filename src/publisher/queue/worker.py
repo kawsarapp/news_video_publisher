@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,7 @@ from publisher.config import Settings, get_settings
 from publisher.dashboard.analytics import set_job_progress
 from publisher.db.models import (
     AuditLog,
+    ConnectedAccount,
     JobStatus,
     Platform,
     PlatformUpload,
@@ -65,8 +67,57 @@ def build_active_uploaders(settings: Settings) -> list[BaseUploader]:
     return uploaders or [DryRunUploader(Platform.YOUTUBE)]
 
 
+def build_uploaders_from_accounts(
+    accounts: list[ConnectedAccount],
+    settings: Settings,
+) -> list[tuple[str, BaseUploader]]:
+    """Build labeled live uploaders from active ConnectedAccount DB rows."""
+    if settings.dry_run:
+        if accounts:
+            return [(f"{a.platform.value}:{a.account_name}", DryRunUploader(a.platform)) for a in accounts]
+        return [
+            ("youtube:dryrun", DryRunUploader(Platform.YOUTUBE)),
+            ("facebook:dryrun", DryRunUploader(Platform.FACEBOOK)),
+        ]
+
+    labeled: list[tuple[str, BaseUploader]] = []
+    yt_secret = Path(settings.youtube_client_secret_path or "./secrets/youtube_client_secret.json")
+
+    for acct in accounts:
+        cred_path = Path(acct.credentials_path)
+        if not cred_path.is_file():
+            continue
+        if acct.platform == Platform.YOUTUBE and yt_secret.is_file():
+            labeled.append(
+                (
+                    f"youtube:{acct.account_name}",
+                    YouTubeUploader(
+                        client_secret_path=yt_secret,
+                        token_path=cred_path,
+                        privacy_status=acct.privacy_status,
+                    ),
+                )
+            )
+        elif acct.platform == Platform.FACEBOOK:
+            data = json.loads(cred_path.read_text(encoding="utf-8"))
+            if data.get("page_id") and data.get("page_access_token"):
+                labeled.append(
+                    (
+                        f"facebook:{acct.account_name}",
+                        FacebookUploader(
+                            page_id=str(data["page_id"]),
+                            page_access_token=str(data["page_access_token"]),
+                        ),
+                    )
+                )
+
+    if labeled:
+        return labeled
+    return [(u.platform.value, u) for u in build_active_uploaders(settings)]
+
+
 async def process_video_job(ctx: dict[str, Any], job_id: str) -> str:
-    """Generate SEO metadata and dispatch parallel platform uploads for a job."""
+    """Generate SEO metadata and dispatch parallel multi-channel platform uploads."""
     redis = ctx["redis"]
     if await is_system_paused(redis):
         logger.warning("kill_switch_active_job_deferred", job_id=job_id)
@@ -81,6 +132,12 @@ async def process_video_job(ctx: dict[str, Any], job_id: str) -> str:
         if job is None:
             logger.error("job_not_found", job_id=job_id)
             return "not_found"
+
+        active_accounts = (
+            await session.execute(
+                select(ConnectedAccount).where(ConnectedAccount.is_active.is_(True))
+            )
+        ).scalars().all()
 
         job.status = JobStatus.SEO_PROCESSING
         session.add(
@@ -98,13 +155,14 @@ async def process_video_job(ctx: dict[str, Any], job_id: str) -> str:
         settings=settings,
     )
 
-    uploaders = build_active_uploaders(settings)
-    target_platforms = [u.platform for u in uploaders]
+    labeled_uploaders = build_uploaders_from_accounts(list(active_accounts), settings)
+    labels = [lbl for lbl, _ in labeled_uploaders]
+    uploaders = [u for _, u in labeled_uploaders]
     await set_job_progress(
         redis,
         job_id,
         percent=55,
-        stage=f"Uploading to {', '.join(p.value for p in target_platforms)}",
+        stage=f"Uploading to {', '.join(labels[:3])}" + ("..." if len(labels) > 3 else ""),
     )
 
     results = await asyncio.gather(
@@ -126,35 +184,41 @@ async def process_video_job(ctx: dict[str, Any], job_id: str) -> str:
 
         failures = 0
         uploaded_urls: list[str] = []
-        for platform, outcome in zip(target_platforms, results, strict=True):
+        recorded_platforms: set[Platform] = set()
+        for label, uploader, outcome in zip(labels, uploaders, results, strict=True):
+            platform = uploader.platform
             if isinstance(outcome, Exception):
                 failures += 1
-                session.add(
-                    PlatformUpload(
-                        job_id=job.id,
-                        platform=platform,
-                        status=UploadStatus.FAILED,
-                        attempts=1,
-                        last_error=str(outcome),
+                if platform not in recorded_platforms:
+                    recorded_platforms.add(platform)
+                    session.add(
+                        PlatformUpload(
+                            job_id=job.id,
+                            platform=platform,
+                            status=UploadStatus.FAILED,
+                            attempts=1,
+                            last_error=f"[{label}] {outcome}",
+                        )
                     )
-                )
             else:
                 if outcome.remote_url:
-                    uploaded_urls.append(f"{platform.value}: {outcome.remote_url}")
-                session.add(
-                    PlatformUpload(
-                        job_id=job.id,
-                        platform=platform,
-                        status=UploadStatus.SUCCEEDED,
-                        remote_id=outcome.remote_id,
-                        remote_url=outcome.remote_url,
-                        attempts=1,
+                    uploaded_urls.append(f"{label}: {outcome.remote_url}")
+                if platform not in recorded_platforms:
+                    recorded_platforms.add(platform)
+                    session.add(
+                        PlatformUpload(
+                            job_id=job.id,
+                            platform=platform,
+                            status=UploadStatus.SUCCEEDED,
+                            remote_id=outcome.remote_id,
+                            remote_url=outcome.remote_url,
+                            attempts=1,
+                        )
                     )
-                )
 
         if failures == 0:
             job.status = JobStatus.COMPLETED
-        elif failures < len(target_platforms):
+        elif failures < len(uploaders):
             job.status = JobStatus.PARTIAL_FAILED
         else:
             job.status = JobStatus.FAILED
@@ -164,8 +228,13 @@ async def process_video_job(ctx: dict[str, Any], job_id: str) -> str:
                 event_type="job_finished",
                 severity="INFO" if failures == 0 else "WARNING",
                 job_id=job.id,
-                message=f"Job finished with status={job.status.value}",
-                details={"failures": failures, "dry_run": settings.dry_run},
+                message=f"Job finished ({job.status.value}) across {len(uploaders)} target(s)",
+                details={
+                    "failures": failures,
+                    "dry_run": settings.dry_run,
+                    "targets": labels,
+                    "urls": uploaded_urls,
+                },
             )
         )
 
