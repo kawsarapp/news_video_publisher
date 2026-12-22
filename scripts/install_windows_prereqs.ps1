@@ -29,11 +29,9 @@ Ensure-Tool -Name "Python 3.12"    -Cmd "python"  -WingetId "Python.Python.3.12"
 Ensure-Tool -Name "uv (Fast Pip)"  -Cmd "uv"      -WingetId "astral-sh.uv"
 Ensure-Tool -Name "FFmpeg"         -Cmd "ffmpeg"  -WingetId "Gyan.FFmpeg"
 Ensure-Tool -Name "Docker Desktop" -Cmd "docker"  -WingetId "Docker.DockerDesktop"
-Ensure-Tool -Name "DDEV"           -Cmd "ddev"    -WingetId "DDEV.DDEV"
 
 Write-Host ""
 Write-Host "=========================================================" -ForegroundColor Green
-Write-Host " Done! If Docker Desktop was just installed, open Docker" -ForegroundColor Green
-Write-Host " Desktop once (or reboot Windows), then double-click:" -ForegroundColor Green
-Write-Host "   start_windows.bat" -ForegroundColor Cyan
+Write-Host " Done! Open Docker Desktop once (so Docker Engine runs)," -ForegroundColor Green
+Write-Host " then double-click:  2_Start_Publisher.bat" -ForegroundColor Cyan
 Write-Host "=========================================================" -ForegroundColor Green

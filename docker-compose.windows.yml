@@ -1,0 +1,39 @@
+# Standalone Windows Docker Compose (PostgreSQL 16 + Redis 7) — NO DDEV required!
+# Ports are strictly bound to 127.0.0.1 (localhost only) for maximum security.
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: nvp-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: db
+      POSTGRES_PASSWORD: db
+      POSTGRES_DB: db
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - nvp_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U db -d db"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: nvp-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--save", "60", "1000"]
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - nvp_redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  nvp_pgdata:
+  nvp_redisdata:

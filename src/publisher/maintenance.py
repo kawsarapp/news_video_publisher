@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import shutil
 import subprocess
 from datetime import UTC, datetime, timedelta
@@ -34,7 +35,8 @@ def run_cross_platform_backup(
     out_file = backup_dir / f"nvp_db_{ts}.sql.gz"
 
     ddev_bin = shutil.which("ddev")
-    if ddev_bin:
+    docker_bin = shutil.which("docker")
+    if ddev_bin and (project_root / ".ddev" / "config.yaml").is_file():
         proc = subprocess.run(
             [ddev_bin, "export-db", f"--file={out_file}", "--gzip"],
             cwd=str(project_root),
@@ -47,8 +49,20 @@ def run_cross_platform_backup(
             raise RuntimeError(
                 f"ddev export-db failed: {(proc.stderr or proc.stdout).strip()[:300]}"
             )
+    elif docker_bin:
+        proc_bytes = subprocess.run(
+            [docker_bin, "exec", "nvp-postgres", "pg_dump", "-U", "db", "db"],
+            capture_output=True,
+            timeout=300,
+            check=False,
+        )
+        if proc_bytes.returncode != 0 or not proc_bytes.stdout:
+            err = proc_bytes.stderr.decode("utf-8", errors="replace").strip()[:300]
+            raise RuntimeError(f"docker pg_dump failed: {err}")
+        with gzip.open(out_file, "wb") as gz:
+            gz.write(proc_bytes.stdout)
     else:
-        raise RuntimeError("ddev binary not found in PATH for cross-platform DB export.")
+        raise RuntimeError("Neither ddev nor docker found in PATH for DB backup.")
 
     r2_uploaded = False
     if (

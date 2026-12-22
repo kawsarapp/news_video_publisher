@@ -44,6 +44,9 @@ data/backups/*
 .ddev/db_snapshots/
 .ddev/mutagen/
 
+# Build / release bundles
+dist/
+
 # OS / IDE
 .DS_Store
 Thumbs.db
