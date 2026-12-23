@@ -569,24 +569,43 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
     @app.get("/api/jobs")
     async def api_jobs(
         status: str | None = Query(default=None),
-        limit: int = Query(default=60, ge=1, le=200),
+        q: str | None = Query(default=None),
+        page: int = Query(default=1, ge=1),
+        page_size: int = Query(default=30, ge=1, le=100),
     ) -> dict[str, Any]:
         settings = _cfg()
         engine = create_engine(settings.database_url)
         try:
             factory = create_session_factory(engine)
             async with session_scope(factory) as session:
-                stmt = (
-                    select(VideoJob)
-                    .options(selectinload(VideoJob.uploads))
-                    .order_by(desc(VideoJob.created_at))
-                    .limit(limit)
-                )
+                base_stmt = select(VideoJob)
+                count_stmt = select(func.count(VideoJob.id))
+
                 if status and status != "all":
                     try:
-                        stmt = stmt.where(VideoJob.status == JobStatus(status))
+                        st_enum = JobStatus(status)
+                        base_stmt = base_stmt.where(VideoJob.status == st_enum)
+                        count_stmt = count_stmt.where(VideoJob.status == st_enum)
                     except ValueError as exc:
                         raise HTTPException(status_code=400, detail="Invalid status filter") from exc
+
+                if q and q.strip():
+                    like = f"%{q.strip()}%"
+                    cond = VideoJob.bundle_name.ilike(like) | VideoJob.editor_raw_text.ilike(like)
+                    base_stmt = base_stmt.where(cond)
+                    count_stmt = count_stmt.where(cond)
+
+                total = int((await session.execute(count_stmt)).scalar_one())
+                total_pages = max(1, (total + page_size - 1) // page_size)
+                safe_page = min(page, total_pages)
+                offset = (safe_page - 1) * page_size
+
+                stmt = (
+                    base_stmt.options(selectinload(VideoJob.uploads))
+                    .order_by(desc(VideoJob.priority), desc(VideoJob.created_at))
+                    .offset(offset)
+                    .limit(page_size)
+                )
 
                 jobs = (await session.execute(stmt)).scalars().all()
                 progress_map = await get_jobs_progress(settings.redis_url, [j.id for j in jobs])
@@ -627,10 +646,24 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
                     for j in jobs
                 ]
         except OSError:
-            return {"items": [], "db_ok": False}
+            return {
+                "items": [],
+                "db_ok": False,
+                "page": 1,
+                "page_size": page_size,
+                "total": 0,
+                "total_pages": 1,
+            }
         finally:
             await engine.dispose()
-        return {"items": items, "db_ok": True}
+        return {
+            "items": items,
+            "db_ok": True,
+            "page": safe_page,
+            "page_size": page_size,
+            "total": total,
+            "total_pages": total_pages,
+        }
 
     @app.patch("/api/jobs/{job_id}/seo")
     async def api_edit_job_seo(job_id: str, body: SEOEditRequest) -> dict[str, Any]:

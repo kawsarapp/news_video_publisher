@@ -66,13 +66,34 @@
 
     main { max-width: 1440px; margin: 0 auto; padding: 18px 24px 56px; }
     .tabs {
-      display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px;
+      display: flex; gap: 8px; flex-wrap: nowrap; overflow-x: auto; margin-bottom: 16px;
       border-bottom: 1px solid var(--border); padding-bottom: 10px;
+      scrollbar-width: thin; -webkit-overflow-scrolling: touch;
     }
-    .tab-btn { background: transparent; border-color: transparent; color: var(--muted); }
+    .tab-btn { background: transparent; border-color: transparent; color: var(--muted); white-space: nowrap; flex-shrink: 0; }
     .tab-btn.active { background: var(--panel-2); border-color: var(--blue); color: var(--text); }
     .tab-panel { display: none; }
     .tab-panel.active { display: block; }
+    .pager {
+      display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap;
+      gap: 10px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border);
+    }
+    @media (max-width: 768px) {
+      header { padding: 12px 14px; }
+      main { padding: 12px 14px 44px; }
+      .grid-kpi { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+      .card { padding: 12px; }
+      .kpi-value { font-size: 1.35rem; }
+      .controls { width: 100%; justify-content: flex-start; }
+      .controls button { padding: 6px 10px; font-size: 0.78rem; }
+      .modal-backdrop { padding: 10px; }
+      .modal { max-height: 92vh; }
+      th, td { padding: 8px 6px; font-size: 0.78rem; }
+    }
+    @media (max-width: 480px) {
+      .grid-kpi { grid-template-columns: 1fr; }
+      .brand h1 { font-size: 1rem; }
+    }
 
     .grid-kpi {
       display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
@@ -297,7 +318,7 @@
               </select>
             </div>
           </div>
-          <div style="overflow-x:auto">
+          <div style="overflow-x:auto; -webkit-overflow-scrolling:touch;">
             <table>
               <thead>
                 <tr>
@@ -311,6 +332,13 @@
                 <tr><td colspan="4" class="muted">Loading jobs...</td></tr>
               </tbody>
             </table>
+          </div>
+          <div class="pager">
+            <span id="jobs-page-info" class="muted mono">Page 1 of 1 • 30 / page</span>
+            <div style="display:flex; gap:8px;">
+              <button type="button" id="btn-page-prev" class="sm">← Previous</button>
+              <button type="button" id="btn-page-next" class="sm primary">Next →</button>
+            </div>
           </div>
         </section>
 
@@ -1054,6 +1082,9 @@
 
   <script>
     let latestJobs = [];
+    let jobsPage = 1;
+    let jobsTotalPages = 1;
+    const JOBS_PAGE_SIZE = 30;
     let modeSynced = false;
     let configLoaded = false;
     let playlistKeys = ["general_news", "breaking_news", "politics", "economy", "sports", "international", "technology", "entertainment"];
@@ -1693,12 +1724,32 @@
 
     async function refreshJobs() {
       const filter = document.getElementById("status-filter").value;
-      const res = await fetch("/api/jobs?status=" + encodeURIComponent(filter));
+      const q = document.getElementById("search-input").value.trim();
+      const params = new URLSearchParams({
+        status: filter,
+        page: String(jobsPage),
+        page_size: String(JOBS_PAGE_SIZE),
+      });
+      if (q) params.set("q", q);
+      const res = await fetch("/api/jobs?" + params.toString());
       if (!res.ok) return;
       const data = await res.json();
       latestJobs = data.items || [];
+      jobsPage = data.page || 1;
+      jobsTotalPages = data.total_pages || 1;
+      document.getElementById("jobs-page-info").textContent =
+        "Page " + jobsPage + " of " + jobsTotalPages + " (" + (data.total || 0) + " jobs • 30/page)";
+      document.getElementById("btn-page-prev").disabled = jobsPage <= 1;
+      document.getElementById("btn-page-next").disabled = jobsPage >= jobsTotalPages;
       renderJobsTable();
     }
+
+    document.getElementById("btn-page-prev").onclick = () => {
+      if (jobsPage > 1) { jobsPage -= 1; refreshJobs(); }
+    };
+    document.getElementById("btn-page-next").onclick = () => {
+      if (jobsPage < jobsTotalPages) { jobsPage += 1; refreshJobs(); }
+    };
 
     async function refreshLogs() {
       const res = await fetch("/api/logs?limit=40");
@@ -2144,8 +2195,12 @@
         showToast("Scan complete: " + d.queued + " enqueued, " + d.skipped + " duplicate(s) skipped.", "success");
         refreshAll();
       });
-    document.getElementById("status-filter").onchange = refreshJobs;
-    document.getElementById("search-input").oninput = renderJobsTable;
+    document.getElementById("status-filter").onchange = () => { jobsPage = 1; refreshJobs(); };
+    let _searchTimer = null;
+    document.getElementById("search-input").oninput = () => {
+      clearTimeout(_searchTimer);
+      _searchTimer = setTimeout(() => { jobsPage = 1; refreshJobs(); }, 220);
+    };
     document.getElementById("btn-seo-test").onclick = async () => {
       const note = document.getElementById("seo-input").value.trim();
       if (note.length < 3) { showToast("Enter at least 3 characters."); return; }
