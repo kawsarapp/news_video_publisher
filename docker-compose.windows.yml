@@ -10,7 +10,7 @@ services:
       POSTGRES_PASSWORD: db
       POSTGRES_DB: db
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:54332:5432"
     volumes:
       - nvp_pgdata:/var/lib/postgresql/data
     healthcheck:
