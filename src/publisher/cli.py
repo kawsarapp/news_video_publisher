@@ -63,6 +63,12 @@ def init_db() -> None:
                 "ALTER TABLE platform_uploads ADD COLUMN IF NOT EXISTS views_count INTEGER NOT NULL DEFAULT 0",
                 "ALTER TABLE platform_uploads ADD COLUMN IF NOT EXISTS likes_count INTEGER NOT NULL DEFAULT 0",
                 "ALTER TABLE platform_uploads ADD COLUMN IF NOT EXISTS comments_count INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE connected_accounts ADD COLUMN IF NOT EXISTS description_footer TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE connected_accounts ADD COLUMN IF NOT EXISTS playlist_map JSONB",
+                "ALTER TABLE connected_accounts ADD COLUMN IF NOT EXISTS logo_path TEXT",
+                "ALTER TABLE dashboard_users ADD COLUMN IF NOT EXISTS email VARCHAR(255)",
+                "ALTER TABLE dashboard_users ADD COLUMN IF NOT EXISTS reset_token_hash VARCHAR(64)",
+                "ALTER TABLE dashboard_users ADD COLUMN IF NOT EXISTS reset_expires_at TIMESTAMPTZ",
             ):
                 await conn.execute(text(stmt))
         await engine.dispose()
@@ -271,6 +277,19 @@ def telegram_bot() -> None:
     settings = get_settings()
     configure_logging(settings.log_level, settings.log_dir)
     asyncio.run(run_telegram_admin_bot(settings))
+
+
+@app.command("backup-db")
+def backup_db() -> None:
+    """Run cross-platform PostgreSQL backup and upload to Cloudflare R2."""
+    from pathlib import Path
+
+    from publisher.maintenance import run_cross_platform_backup
+
+    settings = get_settings()
+    configure_logging(settings.log_level, settings.log_dir)
+    res = run_cross_platform_backup(settings, Path.cwd())
+    typer.echo(f"[OK] Backup: {res['file']} | R2 uploaded: {res['r2_uploaded']}")
 
 
 @app.command("upload-backup")

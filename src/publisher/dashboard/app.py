@@ -13,7 +13,7 @@ from typing import Annotated, Any, Literal
 from arq import create_pool
 from arq.connections import RedisSettings
 from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from redis.asyncio import Redis
 from sqlalchemy import desc, func, select
@@ -27,6 +27,7 @@ from publisher.dashboard.accounts_routes import build_accounts_router
 from publisher.dashboard.analytics import compute_analytics, get_jobs_progress, mask_secret
 from publisher.dashboard.auth_routes import build_auth_router
 from publisher.dashboard.sla import compute_editor_sla_report
+from publisher.dashboard.thumb_routes import build_thumb_router
 from publisher.db.models import AuditLog, JobStatus, VideoJob
 from publisher.db.session import create_engine, create_session_factory, session_scope
 from publisher.maintenance import run_cross_platform_backup
@@ -67,6 +68,11 @@ class SEOEditRequest(BaseModel):
 class ModeUpdateRequest(BaseModel):
     dry_run: bool
     youtube_privacy_status: Literal["private", "unlisted", "public"] = "unlisted"
+
+
+class BulkJobsRequest(BaseModel):
+    job_ids: list[str] = Field(min_length=1, max_length=100)
+    action: Literal["approve", "retry", "delete"]
 
 
 class CredentialsUpdateRequest(BaseModel):
@@ -152,6 +158,7 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
 
     app.include_router(build_accounts_router(settings_override))
     app.include_router(build_auth_router(settings_override))
+    app.include_router(build_thumb_router(settings_override))
 
     @app.get("/", response_class=HTMLResponse)
     async def index() -> str:
@@ -187,14 +194,18 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
             }
         )
 
-        # 2. Redis check with latency
+        # 2. Redis check with latency + Live Watcher/Worker Heartbeats
         t1 = time.monotonic()
         redis_ok = False
         redis_detail = ""
+        watcher_hb = None
+        worker_hb = None
         try:
             redis = Redis.from_url(settings.redis_url, socket_connect_timeout=2)
             await redis.ping()
             paused = await redis.get(KILL_SWITCH_KEY)
+            watcher_hb = await redis.get("nvp:heartbeat:watcher")
+            worker_hb = await redis.get("nvp:heartbeat:worker")
             await redis.aclose()
             redis_ok = True
             redis_detail = "PAUSED (Kill Switch ON)" if paused in (b"1", "1") else "RUNNING"
@@ -206,6 +217,30 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
                 "ok": redis_ok,
                 "latency_ms": round((time.monotonic() - t1) * 1000, 1),
                 "detail": redis_detail,
+            }
+        )
+        checks.append(
+            {
+                "name": "Background Watcher",
+                "ok": bool(watcher_hb),
+                "latency_ms": 0.0,
+                "detail": (
+                    f"Heartbeat OK ({watcher_hb.decode() if isinstance(watcher_hb, bytes) else watcher_hb})"
+                    if watcher_hb
+                    else "No recent heartbeat (check nvp-watcher)"
+                ),
+            }
+        )
+        checks.append(
+            {
+                "name": "Background ARQ Worker",
+                "ok": bool(worker_hb),
+                "latency_ms": 0.0,
+                "detail": (
+                    f"Heartbeat OK ({worker_hb.decode() if isinstance(worker_hb, bytes) else worker_hb})"
+                    if worker_hb
+                    else "No recent heartbeat (check nvp-worker)"
+                ),
             }
         )
 
@@ -405,6 +440,66 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
                 return await compute_editor_sla_report(session, days=days)
         finally:
             await engine.dispose()
+
+    @app.get("/api/events")
+    async def api_events_sse() -> StreamingResponse:
+        """Real-time Server-Sent Events stream for lightweight live dashboard updates."""
+
+        async def _stream():
+            while True:
+                yield f"data: {{\"ts\": \"{int(time.time())}\"}}\n\n"
+                await asyncio.sleep(5)
+
+        return StreamingResponse(_stream(), media_type="text/event-stream")
+
+    @app.post("/api/jobs/bulk")
+    async def api_bulk_jobs(body: BulkJobsRequest) -> dict[str, Any]:
+        """Bulk Approve, Retry, or Delete selected jobs with mandatory AuditLog entry."""
+        settings = _cfg()
+        affected = 0
+        enqueue_ids: list[str] = []
+        engine = create_engine(settings.database_url)
+        try:
+            factory = create_session_factory(engine)
+            async with session_scope(factory) as session:
+                jobs = (
+                    await session.execute(select(VideoJob).where(VideoJob.id.in_(body.job_ids)))
+                ).scalars().all()
+                for job in jobs:
+                    if body.action == "delete":
+                        await session.delete(job)
+                        affected += 1
+                    elif body.action == "approve":
+                        job.status = JobStatus.PENDING
+                        job.approval_reason = "APPROVED"
+                        enqueue_ids.append(job.id)
+                        affected += 1
+                    elif body.action == "retry":
+                        job.status = JobStatus.PENDING
+                        job.retry_count += 1
+                        job.error_message = None
+                        enqueue_ids.append(job.id)
+                        affected += 1
+                session.add(
+                    AuditLog(
+                        event_type=f"bulk_jobs_{body.action}",
+                        severity="WARNING" if body.action == "delete" else "INFO",
+                        actor="dashboard",
+                        message=f"Bulk {body.action} applied to {affected} job(s)",
+                    )
+                )
+        finally:
+            await engine.dispose()
+
+        if enqueue_ids:
+            redis_pool = await create_pool(RedisSettings.from_dsn(settings.redis_url))
+            try:
+                for jid in enqueue_ids:
+                    await redis_pool.enqueue_job("process_video_job", jid)
+            finally:
+                await redis_pool.close()
+
+        return {"ok": True, "action": body.action, "affected": affected}
 
     @app.post("/api/jobs/{job_id}/cancel")
     async def api_cancel_job(job_id: str) -> dict[str, Any]:

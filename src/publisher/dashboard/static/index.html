@@ -193,7 +193,8 @@
       <span id="last-sync" class="muted mono"></span>
     </div>
     <div class="controls">
-      <span id="user-role-pill" class="pill">admin</span>
+      <span id="user-role-pill" class="pill" style="cursor:pointer;" title="Click to Register / Login / Reset Password">admin</span>
+      <button id="btn-auth-open" class="sm">Account / Login</button>
       <button id="btn-health" class="primary">Health Check</button>
       <button id="btn-scan">Scan Inbox</button>
       <button id="btn-backup">Backup DB → R2</button>
@@ -253,7 +254,8 @@
       <button class="tab-btn" data-tab="tab-api">4. API Keys &amp; Settings</button>
       <button class="tab-btn" data-tab="tab-seo">5. AI SEO Lab</button>
       <button class="tab-btn" data-tab="tab-ops">6. Backups, Quarantine &amp; Logs</button>
-      <button class="tab-btn" data-tab="tab-help">7. Help &amp; Guide (সহায়িকা)</button>
+      <button class="tab-btn" data-tab="tab-thumb">7. Thumbnail Studio (Face + Fonts)</button>
+      <button class="tab-btn" data-tab="tab-help">8. Help &amp; Guide (সহায়িকা)</button>
     </div>
 
     <!-- TAB 1: QUEUE & DIRECT UPLOAD -->
@@ -442,7 +444,10 @@
         <section class="card">
           <div class="section-head">
             <h2>YouTube Daily Quota &amp; Success Rate</h2>
-            <span id="an-success-pill" class="pill ok">100%</span>
+            <div style="display:flex; gap:8px; align-items:center;">
+              <button type="button" id="btn-sync-yt-metrics" class="sm primary">Sync Live Views</button>
+              <span id="an-success-pill" class="pill ok">100%</span>
+            </div>
           </div>
           <div class="kpi-label">YouTube Uploads Today (Free Default: ~6/day = 10,000 units)</div>
           <div id="an-yt-text" style="font-size:1.1rem; font-weight:700; margin:6px 0;">0 uploads (0 / 10,000 units)</div>
@@ -680,7 +685,79 @@
       </div>
     </div>
 
-    <!-- TAB 7: HELP & USER GUIDE (BANGLA + ENGLISH) -->
+    <!-- TAB 7: FACE-AWARE THUMBNAIL STUDIO (MULTI-SUBJECT SNAPSHOTS + TEMPLATES + FONTS) -->
+    <div id="tab-thumb" class="tab-panel">
+      <div class="split">
+        <section class="card">
+          <div class="section-head">
+            <h2>1. Extract Multi-Subject Face Snapshots (OpenCV Head-Safe)</h2>
+            <span class="pill ok">Zero Head-Chop</span>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;">
+            <select id="thumb-job-select" style="flex:1; min-width:220px;"></select>
+            <button type="button" id="btn-extract-faces" class="primary inline-ctrl">Extract Face Snapshots</button>
+          </div>
+          <div id="thumb-snaps-grid" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:10px; max-height:360px; overflow-y:auto;">
+            <div class="muted" style="grid-column:1/-1;">Select a video job above and click "Extract Face Snapshots" to detect subjects automatically.</div>
+          </div>
+
+          <div style="margin-top:16px; border-top:1px solid var(--border); padding-top:12px;">
+            <div class="section-head" style="margin-bottom:8px;">
+              <h2>Upload Custom Fonts (.ttf / .otf) &amp; PNG Templates</h2>
+            </div>
+            <div class="form-grid">
+              <div>
+                <label class="kpi-label" for="custom-font-file">Add Custom Bangla/English Font (.ttf / .otf)</label>
+                <div style="display:flex; gap:6px;">
+                  <input id="custom-font-file" type="file" accept=".ttf,.otf" />
+                  <button type="button" id="btn-upload-font" class="sm primary inline-ctrl">Upload Font</button>
+                </div>
+              </div>
+              <div>
+                <label class="kpi-label" for="custom-tpl-file">Add Custom Overlay Template (.png 1280×720)</label>
+                <div style="display:flex; gap:6px;">
+                  <input id="custom-tpl-file" type="file" accept=".png" />
+                  <button type="button" id="btn-upload-tpl" class="sm primary inline-ctrl">Upload PNG</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="section-head">
+            <h2>2. Newsroom Thumbnail Composer (1280×720)</h2>
+          </div>
+          <div class="form-grid">
+            <div>
+              <label class="kpi-label" for="thumb-template-select">Template</label>
+              <select id="thumb-template-select"></select>
+            </div>
+            <div>
+              <label class="kpi-label" for="thumb-font-select">Font (Bangla / Custom)</label>
+              <select id="thumb-font-select"></select>
+            </div>
+          </div>
+          <div style="margin-top:8px;">
+            <label class="kpi-label" for="thumb-badge-input">Badge Text</label>
+            <input id="thumb-badge-input" type="text" value="BREAKING NEWS" maxlength="40" />
+          </div>
+          <div style="margin-top:8px;">
+            <label class="kpi-label" for="thumb-headline-input">Thumbnail Headline</label>
+            <input id="thumb-headline-input" type="text" placeholder="সংবাদের মূল শিরোনাম লিখুন..." maxlength="140" />
+          </div>
+          <div style="margin-top:12px; display:flex; justify-content:flex-end; gap:8px;">
+            <button type="button" id="btn-render-thumb" class="success">Render &amp; Attach to Job</button>
+          </div>
+          <div id="thumb-preview-wrap" style="margin-top:12px; display:none;">
+            <div class="kpi-label">Live 1280×720 Rendered Thumbnail</div>
+            <img id="thumb-preview-img" alt="Rendered Thumbnail" style="width:100%; border-radius:10px; border:1px solid var(--border);" />
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <!-- TAB 8: HELP & USER GUIDE (BANGLA + ENGLISH) -->
     <div id="tab-help" class="tab-panel">
       <section class="card" style="margin-bottom:16px;">
         <div class="section-head">
@@ -876,14 +953,20 @@
     </div>
   </div>
 
-  <!-- RBAC LOGIN OVERLAY (only shown when DASHBOARD_AUTH_ENABLED=true) -->
+  <!-- FULL AUTH MODAL: SIGN IN / REGISTER / FORGOT PASSWORD -->
   <div id="login-modal" class="modal-backdrop">
-    <div class="modal" style="max-width:400px;">
+    <div class="modal" style="max-width:440px;">
       <div class="section-head">
-        <h2>Newsroom Login (RBAC)</h2>
-        <span class="pill ok">Local Secure</span>
+        <h2>Newsroom Account &amp; RBAC</h2>
+        <button type="button" id="auth-modal-close" class="sm">Exit</button>
       </div>
-      <form id="login-form">
+      <div style="display:flex; gap:6px; margin-bottom:12px;">
+        <button type="button" class="sm primary auth-tab" data-auth="auth-login">Sign In</button>
+        <button type="button" class="sm auth-tab" data-auth="auth-register">Register</button>
+        <button type="button" class="sm auth-tab" data-auth="auth-forgot">Forgot Password</button>
+      </div>
+
+      <form id="login-form" class="auth-pane">
         <label class="kpi-label" for="login-user">Username</label>
         <input id="login-user" type="text" required autocomplete="username" />
         <div style="margin-top:10px;">
@@ -891,9 +974,53 @@
           <input id="login-pass" type="password" required autocomplete="current-password" />
         </div>
         <div style="margin-top:14px; display:flex; justify-content:flex-end;">
-          <button type="submit" class="primary">Sign In</button>
+          <button type="submit" id="btn-login-submit" class="primary">Sign In</button>
         </div>
       </form>
+
+      <form id="register-form" class="auth-pane" style="display:none;">
+        <label class="kpi-label" for="reg-user">New Username</label>
+        <input id="reg-user" type="text" minlength="3" required />
+        <div style="margin-top:8px;">
+          <label class="kpi-label" for="reg-email">Email (optional, for password reset)</label>
+          <input id="reg-email" type="text" placeholder="editor@newsroom.com" />
+        </div>
+        <div style="margin-top:8px;">
+          <label class="kpi-label" for="reg-pass">Password (min 6 chars)</label>
+          <input id="reg-pass" type="password" minlength="6" required />
+        </div>
+        <div style="margin-top:12px; display:flex; justify-content:flex-end;">
+          <button type="submit" id="btn-reg-submit" class="success">Create Account</button>
+        </div>
+      </form>
+
+      <div id="forgot-pane" class="auth-pane" style="display:none;">
+        <form id="forgot-form">
+          <label class="kpi-label" for="forgot-lookup">Username or Email</label>
+          <div style="display:flex; gap:6px;">
+            <input id="forgot-lookup" type="text" required />
+            <button type="submit" id="btn-forgot-code" class="primary inline-ctrl">Get Reset Code</button>
+          </div>
+        </form>
+        <div id="forgot-code-hint" class="muted mono" style="margin-top:8px;"></div>
+        <form id="reset-form" style="margin-top:10px; border-top:1px solid var(--border); padding-top:10px;">
+          <label class="kpi-label" for="reset-user">Username</label>
+          <input id="reset-user" type="text" required />
+          <div class="form-grid">
+            <div>
+              <label class="kpi-label" for="reset-code">6-Digit Reset Code</label>
+              <input id="reset-code" type="text" required />
+            </div>
+            <div>
+              <label class="kpi-label" for="reset-pass">New Password</label>
+              <input id="reset-pass" type="password" minlength="6" required />
+            </div>
+          </div>
+          <div style="margin-top:10px; display:flex; justify-content:flex-end;">
+            <button type="submit" id="btn-reset-submit" class="success">Reset Password</button>
+          </div>
+        </form>
+      </div>
     </div>
   </div>
 
@@ -1037,6 +1164,7 @@
         document.getElementById(btn.dataset.tab).classList.add("active");
         if (btn.dataset.tab === "tab-api") loadMaskedConfig();
         if (btn.dataset.tab === "tab-accounts") { refreshAccounts(); refreshExportFolders(); }
+        if (btn.dataset.tab === "tab-thumb") refreshThumbStudio();
         if (btn.dataset.tab === "tab-help") refreshPrereqs();
       };
     });
@@ -2015,42 +2143,282 @@
       hideIf('[data-tab="tab-analytics"]', isChiefOrAdmin);
     }
 
-    document.getElementById("login-form").onsubmit = async (e) => {
-      e.preventDefault();
-      const username = document.getElementById("login-user").value.trim();
-      const password = document.getElementById("login-pass").value;
-      const res = await fetch("/api/auth/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username, password }),
-      });
-      if (res.ok) {
-        document.getElementById("login-form").reset();
-        showToast("Signed in successfully!");
-        await checkAuthSession();
-        refreshAll();
-      } else {
-        showToast("Invalid username or password.");
+    let selectedSnapshotFile = "";
+
+    async function refreshThumbStudio() {
+      const sel = document.getElementById("thumb-job-select");
+      const prevVal = sel.value;
+      sel.textContent = "";
+      for (const j of latestJobs) {
+        const opt = document.createElement("option");
+        opt.value = j.id;
+        opt.textContent = j.title + " (" + j.bundle_name + ")";
+        if (j.id === prevVal) opt.selected = true;
+        sel.appendChild(opt);
       }
-    };
-    document.getElementById("btn-logout").onclick = async () => {
-      await fetch("/api/auth/logout", { method: "POST" });
-      async function refreshPrereqs() {
-      const res = await fetch("/api/system/prereqs");
+      if (!latestJobs.length) {
+        const opt = document.createElement("option");
+        opt.value = "";
+        opt.textContent = "No jobs yet — upload a video first";
+        sel.appendChild(opt);
+      }
+
+      const res = await fetch("/api/thumbnails/assets");
       if (!res.ok) return;
-      const d = await res.json();
-      const box = document.getElementById("prereqs-badges");
-      box.textContent = "";
-      box.appendChild(makePill("OS: " + d.os + " • Python " + d.python_version, "ok"));
-      box.appendChild(makePill("GPU Encoder: " + d.gpu_encoder, d.gpu_encoder === "libx264" ? "warn" : "ok"));
-      for (const [tool, ok] of Object.entries(d.tools || {})) {
-        box.appendChild(makePill(tool.toUpperCase() + ": " + (ok ? "Installed ✓" : "Missing"), ok ? "ok" : "err"));
+      const assets = await res.json();
+      const tplSel = document.getElementById("thumb-template-select");
+      const prevTpl = tplSel.value;
+      tplSel.textContent = "";
+      for (const t of assets.templates || []) {
+        const o = document.createElement("option");
+        o.value = t.id;
+        o.textContent = t.name;
+        if (t.id === prevTpl) o.selected = true;
+        tplSel.appendChild(o);
+      }
+      const fSel = document.getElementById("thumb-font-select");
+      const prevFont = fSel.value;
+      fSel.textContent = "";
+      for (const f of assets.fonts || []) {
+        const o = document.createElement("option");
+        o.value = f.id;
+        o.textContent = f.name;
+        if (f.id === prevFont) o.selected = true;
+        fSel.appendChild(o);
       }
     }
-    document.getElementById("btn-check-prereqs").onclick = refreshPrereqs;
 
-    checkAuthSession();
+    document.getElementById("btn-extract-faces").onclick = () => {
+      const jobId = document.getElementById("thumb-job-select").value;
+      if (!jobId) { showToast("Select a video job first.", "warn"); return; }
+      const btn = document.getElementById("btn-extract-faces");
+      runButtonAction(btn, "Detecting Faces & Snapshots...", async () => {
+        const res = await fetch("/api/thumbnails/extract/" + encodeURIComponent(jobId), { method: "POST" });
+        const d = await res.json();
+        if (!res.ok) throw new Error(d.detail || "Extraction failed");
+        const grid = document.getElementById("thumb-snaps-grid");
+        grid.textContent = "";
+        selectedSnapshotFile = "";
+        const job = latestJobs.find((j) => j.id === jobId);
+        if (job && !document.getElementById("thumb-headline-input").value.trim()) {
+          document.getElementById("thumb-headline-input").value = job.title || "";
+        }
+        for (const s of d.snapshots || []) {
+          const card = document.createElement("div");
+          card.style.cursor = "pointer";
+          card.style.border = "2px solid var(--border)";
+          card.style.borderRadius = "8px";
+          card.style.padding = "6px";
+          card.style.background = "var(--panel-2)";
+          const img = document.createElement("img");
+          img.src = s.url + "?t=" + Date.now();
+          img.alt = s.filename;
+          img.style.width = "100%";
+          img.style.height = "92px";
+          img.style.objectFit = "cover";
+          img.style.borderRadius = "6px";
+          const cap = document.createElement("div");
+          cap.className = "mono muted";
+          cap.style.marginTop = "4px";
+          cap.textContent = s.kind.toUpperCase() + " • " + s.face_count + " face(s) • " + s.timestamp_sec + "s";
+          card.appendChild(img);
+          card.appendChild(cap);
+          card.onclick = () => {
+            grid.querySelectorAll("div").forEach((c) => { if (c.style.border) c.style.borderColor = "var(--border)"; });
+            card.style.borderColor = "var(--green)";
+            selectedSnapshotFile = s.filename;
+            showToast("Selected snapshot: " + s.filename, "success", 2000);
+          };
+          grid.appendChild(card);
+        }
+        if ((d.snapshots || []).length) {
+          selectedSnapshotFile = d.snapshots[0].filename;
+          showToast("Extracted " + d.snapshots.length + " face/subject snapshot(s)!", "success");
+        } else {
+          showToast("No readable frames extracted.", "warn");
+        }
+      });
     };
+
+    document.getElementById("btn-upload-font").onclick = () => {
+      const fi = document.getElementById("custom-font-file");
+      if (!fi.files.length) { showToast("Choose a .ttf or .otf font file first.", "warn"); return; }
+      runButtonAction(document.getElementById("btn-upload-font"), "Uploading Font...", async () => {
+        const fd = new FormData();
+        fd.append("font", fi.files[0]);
+        const res = await fetch("/api/thumbnails/upload-font", { method: "POST", body: fd });
+        const d = await res.json();
+        if (!res.ok) throw new Error(d.detail || "Font upload failed");
+        fi.value = "";
+        showToast("Custom font added: " + d.font, "success");
+        refreshThumbStudio();
+      });
+    };
+
+    document.getElementById("btn-upload-tpl").onclick = () => {
+      const ti = document.getElementById("custom-tpl-file");
+      if (!ti.files.length) { showToast("Choose a transparent .png template first.", "warn"); return; }
+      runButtonAction(document.getElementById("btn-upload-tpl"), "Uploading Template...", async () => {
+        const fd = new FormData();
+        fd.append("template", ti.files[0]);
+        const res = await fetch("/api/thumbnails/upload-template", { method: "POST", body: fd });
+        const d = await res.json();
+        if (!res.ok) throw new Error(d.detail || "Template upload failed");
+        ti.value = "";
+        showToast("Custom PNG template added!", "success");
+        refreshThumbStudio();
+      });
+    };
+
+    document.getElementById("btn-render-thumb").onclick = () => {
+      const jobId = document.getElementById("thumb-job-select").value;
+      const headline = document.getElementById("thumb-headline-input").value.trim();
+      if (!jobId || !selectedSnapshotFile) { showToast("Extract & select a face snapshot first.", "warn"); return; }
+      if (headline.length < 2) { showToast("Enter a thumbnail headline.", "warn"); return; }
+      runButtonAction(document.getElementById("btn-render-thumb"), "Rendering 1280×720...", async () => {
+        const res = await fetch("/api/thumbnails/render", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            job_id: jobId,
+            snapshot_filename: selectedSnapshotFile,
+            headline,
+            badge_text: document.getElementById("thumb-badge-input").value.trim(),
+            template_id: document.getElementById("thumb-template-select").value,
+            font_id: document.getElementById("thumb-font-select").value,
+            attach_to_job: true,
+          }),
+        });
+        const d = await res.json();
+        if (!res.ok) throw new Error(d.detail || "Render failed");
+        document.getElementById("thumb-preview-wrap").style.display = "block";
+        document.getElementById("thumb-preview-img").src = d.url + "?t=" + Date.now();
+        showToast("Thumbnail rendered & attached to job!", "success");
+        refreshLogs();
+      });
+    };
+
+    document.getElementById("btn-sync-yt-metrics").onclick = () =>
+      runButtonAction(document.getElementById("btn-sync-yt-metrics"), "Syncing YouTube Views...", async () => {
+        const res = await fetch("/api/analytics/sync-youtube", { method: "POST" });
+        const d = await res.json();
+        if (!res.ok) throw new Error(d.detail || "Sync failed");
+        showToast("Synced YouTube metrics: checked " + d.checked + ", updated " + d.updated, "success");
+        refreshAnalytics();
+      });
+
+    // Auth modal tab switching + Register + Forgot/Reset Password
+    function switchAuthPane(paneId) {
+      document.getElementById("login-form").style.display = paneId === "auth-login" ? "block" : "none";
+      document.getElementById("register-form").style.display = paneId === "auth-register" ? "block" : "none";
+      document.getElementById("forgot-pane").style.display = paneId === "auth-forgot" ? "block" : "none";
+      document.querySelectorAll(".auth-tab").forEach((b) => {
+        b.className = "sm auth-tab " + (b.dataset.auth === paneId ? "primary" : "");
+      });
+    }
+    document.querySelectorAll(".auth-tab").forEach((b) => { b.onclick = () => switchAuthPane(b.dataset.auth); });
+    document.getElementById("btn-auth-open").onclick = () => {
+      document.getElementById("login-modal").classList.add("open");
+      switchAuthPane("auth-login");
+    };
+    document.getElementById("user-role-pill").onclick = () => {
+      document.getElementById("login-modal").classList.add("open");
+      switchAuthPane("auth-login");
+    };
+    document.getElementById("auth-modal-close").onclick = () => {
+      document.getElementById("login-modal").classList.remove("open");
+      showToast("Closed account dialog.", "warn", 2000);
+    };
+
+    document.getElementById("register-form").onsubmit = (e) => {
+      e.preventDefault();
+      runButtonAction(document.getElementById("btn-reg-submit"), "Creating Account...", async () => {
+        const res = await fetch("/api/auth/register", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            username: document.getElementById("reg-user").value.trim(),
+            email: document.getElementById("reg-email").value.trim(),
+            password: document.getElementById("reg-pass").value,
+          }),
+        });
+        const d = await res.json();
+        if (!res.ok) throw new Error(d.detail || "Registration failed");
+        document.getElementById("register-form").reset();
+        document.getElementById("login-modal").classList.remove("open");
+        showToast("Registered & signed in as " + d.username + " (" + d.role + ")!", "success");
+        await checkAuthSession();
+        refreshAll();
+      });
+    };
+
+    document.getElementById("forgot-form").onsubmit = (e) => {
+      e.preventDefault();
+      runButtonAction(document.getElementById("btn-forgot-code"), "Generating Code...", async () => {
+        const res = await fetch("/api/auth/forgot-password", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ username_or_email: document.getElementById("forgot-lookup").value.trim() }),
+        });
+        const d = await res.json();
+        if (!res.ok) throw new Error(d.detail || "Account not found");
+        document.getElementById("reset-user").value = d.username;
+        const hint = document.getElementById("forgot-code-hint");
+        if (d.local_reset_code) {
+          hint.textContent = "Local Reset Code (valid 15m): " + d.local_reset_code;
+          showToast("Reset code generated! Check below.", "success");
+        } else {
+          hint.textContent = "Reset code sent to Admin Telegram!";
+          showToast("Reset code sent to Admin Telegram!", "success");
+        }
+      });
+    };
+
+    document.getElementById("reset-form").onsubmit = (e) => {
+      e.preventDefault();
+      runButtonAction(document.getElementById("btn-reset-submit"), "Resetting Password...", async () => {
+        const res = await fetch("/api/auth/reset-password", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            username: document.getElementById("reset-user").value.trim(),
+            reset_code: document.getElementById("reset-code").value.trim(),
+            new_password: document.getElementById("reset-pass").value,
+          }),
+        });
+        const d = await res.json();
+        if (!res.ok) throw new Error(d.detail || "Reset failed");
+        document.getElementById("reset-form").reset();
+        showToast("Password updated! Sign in now.", "success");
+        switchAuthPane("auth-login");
+      });
+    };
+
+    document.getElementById("login-form").onsubmit = (e) => {
+      e.preventDefault();
+      runButtonAction(document.getElementById("btn-login-submit"), "Signing In...", async () => {
+        const username = document.getElementById("login-user").value.trim();
+        const password = document.getElementById("login-pass").value;
+        const res = await fetch("/api/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ username, password }),
+        });
+        const d = await res.json();
+        if (!res.ok) throw new Error(d.detail || "Invalid username or password");
+        document.getElementById("login-form").reset();
+        document.getElementById("login-modal").classList.remove("open");
+        showToast("Signed in as " + d.username + " (" + d.role + ")!", "success");
+        await checkAuthSession();
+        refreshAll();
+      });
+    };
+    document.getElementById("btn-logout").onclick = () =>
+      runButtonAction(document.getElementById("btn-logout"), "Logging out...", async () => {
+        await fetch("/api/auth/logout", { method: "POST" });
+        showToast("Logged out successfully.", "warn");
+        checkAuthSession();
+      });
 
     async function refreshPrereqs() {
       const res = await fetch("/api/system/prereqs");

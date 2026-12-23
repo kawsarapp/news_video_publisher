@@ -1,0 +1,13 @@
+[Unit]
+Description=News Video Publisher — Auto-Start DDEV (PostgreSQL 16 + Redis 7) on Boot
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=%h/Documents/HermesAgent/news_video_publisher
+ExecStart=/usr/local/bin/ddev start
+ExecStartPost=%h/Documents/HermesAgent/news_video_publisher/.venv/bin/nvp init-db
+
+[Install]
+WantedBy=default.target

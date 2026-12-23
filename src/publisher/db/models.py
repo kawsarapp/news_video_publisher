@@ -189,6 +189,9 @@ class ConnectedAccount(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     privacy_status: Mapped[str] = mapped_column(String(32), default="unlisted", nullable=False)
     route_tag: Mapped[str] = mapped_column(String(64), default="all", nullable=False)
+    description_footer: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    playlist_map: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    logo_path: Mapped[str | None] = mapped_column(Text, nullable=True)
     credentials_path: Mapped[str] = mapped_column(Text, nullable=False)
 
     created_at: Mapped[datetime] = mapped_column(
@@ -200,7 +203,7 @@ class ConnectedAccount(Base):
 
 
 class DashboardUser(Base):
-    """Role-Based Access Control (RBAC) user account for local dashboard."""
+    """Role-Based Access Control (RBAC) user account with Register/Login/Forgot-Password."""
 
     __tablename__ = "dashboard_users"
 
@@ -208,8 +211,11 @@ class DashboardUser(Base):
         String(36), primary_key=True, default=lambda: str(uuid.uuid4())
     )
     username: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    email: Mapped[str | None] = mapped_column(String(255), nullable=True)
     role: Mapped[str] = mapped_column(String(20), default="editor", nullable=False)
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    reset_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    reset_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, nullable=False

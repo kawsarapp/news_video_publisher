@@ -1,0 +1,8 @@
+[Unit]
+Description=News Video Publisher — Automated PostgreSQL to Cloudflare R2 Backup
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/Documents/HermesAgent/news_video_publisher
+ExecStart=%h/Documents/HermesAgent/news_video_publisher/.venv/bin/nvp backup-db

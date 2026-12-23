@@ -5,11 +5,13 @@ from __future__ import annotations
 import asyncio
 import re
 import shutil
+from datetime import UTC, datetime
 from pathlib import Path
 
 import structlog
 from arq import create_pool
 from arq.connections import RedisSettings
+from redis.asyncio import Redis
 from sqlalchemy import select
 
 from publisher.config import Settings, get_settings
@@ -137,6 +139,12 @@ async def run_watch_loop(settings: Settings, *, poll_interval_seconds: float = 3
     while True:
         try:
             current = get_settings()
+            try:
+                r = Redis.from_url(current.redis_url, socket_connect_timeout=2)
+                await r.set("nvp:heartbeat:watcher", datetime.now(UTC).isoformat(), ex=30)
+                await r.aclose()
+            except OSError:
+                pass
             queued, skipped = await enqueue_discovered_bundles(current)
             if queued or skipped:
                 logger.info("watch_cycle_complete", queued=queued, skipped=skipped)

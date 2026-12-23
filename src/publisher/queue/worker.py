@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import structlog
+from arq import cron
 from arq.connections import RedisSettings
 from sqlalchemy import select
 
@@ -431,11 +433,21 @@ async def process_video_job(ctx: dict[str, Any], job_id: str) -> str:
     return job.status.value
 
 
+async def worker_heartbeat(ctx: dict[str, Any]) -> None:
+    """Publish a live worker heartbeat every 15s into Redis for Health Check monitoring."""
+    redis = ctx.get("redis")
+    if redis is not None:
+        await redis.set("nvp:heartbeat:worker", datetime.now(UTC).isoformat(), ex=45)
+
+
 async def startup(ctx: dict[str, Any]) -> None:
     settings = get_settings()
     engine = create_engine(settings.database_url)
     ctx["engine"] = engine
     ctx["session_factory"] = create_session_factory(engine)
+    redis = ctx.get("redis")
+    if redis is not None:
+        await redis.set("nvp:heartbeat:worker", datetime.now(UTC).isoformat(), ex=45)
     logger.info("worker_started", environment=settings.environment, dry_run=settings.dry_run)
 
 
@@ -448,6 +460,7 @@ async def shutdown(ctx: dict[str, Any]) -> None:
 
 class WorkerSettings:
     functions = (process_video_job,)
+    cron_jobs = (cron(worker_heartbeat, second={0, 15, 30, 45}),)
     on_startup = startup
     on_shutdown = shutdown
     redis_settings = RedisSettings.from_dsn(get_settings().redis_url)
