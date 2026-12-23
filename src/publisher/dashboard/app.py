@@ -42,6 +42,7 @@ from publisher.security.validator import (
     ensure_within_directory,
     validate_incoming_file,
 )
+from publisher.self_heal import run_auto_heal
 from publisher.uploaders.r2 import delete_object_from_r2, upload_file_to_r2
 from publisher.watcher.daemon import enqueue_discovered_bundles
 
@@ -163,6 +164,11 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
     @app.get("/", response_class=HTMLResponse)
     async def index() -> str:
         return STATIC_INDEX.read_text(encoding="utf-8")
+
+    @app.post("/api/system/auto-heal")
+    async def api_system_auto_heal() -> dict[str, Any]:
+        """Attempt automatic 1-click repair/reconnect of DB, Redis, folders, and schema."""
+        return await run_auto_heal(PROJECT_ROOT, settings_override)
 
     @app.get("/api/system/health")
     async def api_system_health() -> dict[str, Any]:

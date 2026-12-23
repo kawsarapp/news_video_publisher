@@ -25,9 +25,41 @@ if (-not (Test-Path ".venv\Scripts\nvp.exe")) {
     & "$PSScriptRoot\setup.ps1"
 }
 
-# 3. Start PostgreSQL 16 + Redis 7 via standalone Docker Compose (fixed ports 5432 & 6379)
+# 3. Auto-launch Docker Desktop if installed but not yet running, then start PostgreSQL 16 + Redis 7
+$dockerReady = $false
+try {
+    docker info *> $null
+    if ($LASTEXITCODE -eq 0) { $dockerReady = $true }
+} catch {}
+
+if (-not $dockerReady) {
+    $dockerExe = "$env:ProgramFiles\Docker\Docker\Docker Desktop.exe"
+    if (Test-Path $dockerExe) {
+        Write-Host "[INFO] Starting Docker Desktop automatically (waiting up to 60s)..." -ForegroundColor Yellow
+        Start-Process $dockerExe
+        for ($i = 0; $i -lt 30; $i++) {
+            Start-Sleep -Seconds 2
+            try {
+                docker info *> $null
+                if ($LASTEXITCODE -eq 0) { $dockerReady = $true; break }
+            } catch {}
+        }
+    }
+}
+if (-not $dockerReady) {
+    Write-Host "[WARN] Docker Engine is still starting. Open Docker Desktop and re-run 2_Start_Publisher.bat." -ForegroundColor Red
+    exit 1
+}
+
 Write-Host "[INFO] Starting PostgreSQL 16 + Redis 7 (Docker)..." -ForegroundColor Cyan
 docker compose -f docker-compose.windows.yml up -d
+
+# Wait until PostgreSQL is genuinely accepting connections (max 30s)
+for ($i = 0; $i -lt 15; $i++) {
+    docker exec nvp-postgres pg_isready -U db -d db *> $null
+    if ($LASTEXITCODE -eq 0) { break }
+    Start-Sleep -Seconds 2
+}
 
 # Ensure .env points to fixed Windows Docker Postgres port 5432
 if (Test-Path ".env") {
@@ -36,8 +68,6 @@ if (Test-Path ".env") {
     Set-Content ".env" -Value $envText -NoNewline
 }
 
-# Wait briefly for Postgres readiness
-Start-Sleep -Seconds 3
 .\.venv\Scripts\nvp.exe init-db
 
 # 4. Launch Watcher, Worker, and Local Dashboard (127.0.0.1:8787)
