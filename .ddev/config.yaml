@@ -4,6 +4,7 @@ docroot: ""
 database:
   type: postgres
   version: "16"
+host_db_port: "54332"
 disable_settings_management: true
 omit_containers: [dba]
 use_dns_when_possible: true

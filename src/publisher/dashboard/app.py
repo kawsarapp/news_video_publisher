@@ -243,6 +243,16 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
             factory = create_session_factory(engine)
             async with session_scope(factory) as session:
                 data = await compute_analytics(session)
+        except OSError:
+            data = {
+                "daily": [],
+                "platforms": {},
+                "playlists": [],
+                "total_mb_7d": 0.0,
+                "success_rate_pct": 100.0,
+                "youtube_uploads_today": 0,
+                "youtube_estimated_units_today": 0,
+            }
         finally:
             await engine.dispose()
         data["max_daily_uploads"] = settings.max_daily_uploads
@@ -363,9 +373,11 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
                     }
                     for j in jobs
                 ]
+        except OSError:
+            return {"items": [], "db_ok": False}
         finally:
             await engine.dispose()
-        return {"items": items}
+        return {"items": items, "db_ok": True}
 
     @app.patch("/api/jobs/{job_id}/seo")
     async def api_edit_job_seo(job_id: str, body: SEOEditRequest) -> dict[str, Any]:
@@ -773,9 +785,11 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
                     }
                     for row in logs
                 ]
+        except OSError:
+            return {"items": [], "db_ok": False}
         finally:
             await engine.dispose()
-        return {"items": items}
+        return {"items": items, "db_ok": True}
 
     @app.post("/api/control/pause")
     async def api_pause() -> dict[str, Any]:

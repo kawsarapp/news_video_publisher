@@ -113,9 +113,11 @@ def build_accounts_router(settings_override: Settings | None = None) -> APIRoute
                     }
                     for a in rows
                 ]
+        except OSError:
+            return {"items": [], "db_ok": False}
         finally:
             await engine.dispose()
-        return {"items": items}
+        return {"items": items, "db_ok": True}
 
     @router.get("/api/oauth/google/start")
     async def google_oauth_start(request: Request) -> RedirectResponse:
@@ -382,15 +384,20 @@ def build_accounts_router(settings_override: Settings | None = None) -> APIRoute
         if not root.is_absolute():
             root = (PROJECT_ROOT / root).resolve()
 
+        accounts: list[ConnectedAccount] = []
         engine = create_engine(settings.database_url)
         try:
             factory = create_session_factory(engine)
             async with session_scope(factory) as session:
-                accounts = (
-                    await session.execute(
-                        select(ConnectedAccount).order_by(ConnectedAccount.account_name)
-                    )
-                ).scalars().all()
+                accounts = list(
+                    (
+                        await session.execute(
+                            select(ConnectedAccount).order_by(ConnectedAccount.account_name)
+                        )
+                    ).scalars().all()
+                )
+        except OSError:
+            accounts = []
         finally:
             await engine.dispose()
 
@@ -463,6 +470,10 @@ def build_accounts_router(settings_override: Settings | None = None) -> APIRoute
                             message=f"Configured export root {root} with {len(created)} subfolder(s)",
                         )
                     )
+            except OSError:
+                sub = root / "breaking"
+                sub.mkdir(parents=True, exist_ok=True)
+                created.append(str(sub))
             finally:
                 await engine.dispose()
 
