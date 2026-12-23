@@ -28,6 +28,8 @@ def test_dashboard_html_exists_and_is_safe() -> None:
     assert "dropzone" in html
     assert "api-config-form" in html
     assert "daily-chart" in html
+    assert "health-modal" in html
+    assert "toast-stack" in html
 
 
 def test_upsert_env_and_count_files(tmp_path: Path) -> None:

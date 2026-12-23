@@ -6,6 +6,7 @@ import asyncio
 import re
 import shutil
 import tempfile
+import time
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -156,6 +157,130 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
     async def index() -> str:
         return STATIC_INDEX.read_text(encoding="utf-8")
 
+    @app.get("/api/system/health")
+    async def api_system_health() -> dict[str, Any]:
+        """Run a comprehensive real-time health check across DB, Redis, disk, folders, and APIs."""
+        settings = _cfg()
+        checks: list[dict[str, Any]] = []
+
+        # 1. PostgreSQL check with latency
+        t0 = time.monotonic()
+        pg_ok = False
+        pg_detail = ""
+        engine = create_engine(settings.database_url)
+        try:
+            factory = create_session_factory(engine)
+            async with session_scope(factory) as session:
+                total = (await session.execute(select(func.count(VideoJob.id)))).scalar_one()
+                pg_ok = True
+                pg_detail = f"Connected ({total} jobs)"
+        except OSError as exc:
+            pg_detail = f"Offline ({exc}) — run ddev start"
+        finally:
+            await engine.dispose()
+        checks.append(
+            {
+                "name": "PostgreSQL 16",
+                "ok": pg_ok,
+                "latency_ms": round((time.monotonic() - t0) * 1000, 1),
+                "detail": pg_detail,
+            }
+        )
+
+        # 2. Redis check with latency
+        t1 = time.monotonic()
+        redis_ok = False
+        redis_detail = ""
+        try:
+            redis = Redis.from_url(settings.redis_url, socket_connect_timeout=2)
+            await redis.ping()
+            paused = await redis.get(KILL_SWITCH_KEY)
+            await redis.aclose()
+            redis_ok = True
+            redis_detail = "PAUSED (Kill Switch ON)" if paused in (b"1", "1") else "RUNNING"
+        except OSError as exc:
+            redis_detail = f"Offline ({exc})"
+        checks.append(
+            {
+                "name": "Redis 7 Queue",
+                "ok": redis_ok,
+                "latency_ms": round((time.monotonic() - t1) * 1000, 1),
+                "detail": redis_detail,
+            }
+        )
+
+        # 3. Export Inbox folder check
+        inbox = settings.inbox_dir
+        if not inbox.is_absolute():
+            inbox = (PROJECT_ROOT / inbox).resolve()
+        inbox_ok = inbox.is_dir()
+        checks.append(
+            {
+                "name": "Export Inbox Folder",
+                "ok": inbox_ok,
+                "latency_ms": 0.0,
+                "detail": f"{inbox} ({_count_files(inbox)} files)" if inbox_ok else f"Missing: {inbox}",
+            }
+        )
+
+        # 4. Disk Space check
+        disk = shutil.disk_usage(Path.cwd())
+        free_gb = round(disk.free / (1024**3), 1)
+        used_pct = round((disk.used / disk.total) * 100, 1) if disk.total else 0.0
+        checks.append(
+            {
+                "name": "Disk Storage",
+                "ok": used_pct < 90.0,
+                "latency_ms": 0.0,
+                "detail": f"{free_gb} GB free ({used_pct}% used)",
+            }
+        )
+
+        # 5. FFmpeg & GPU check
+        ffmpeg_ok = bool(shutil.which("ffmpeg") and shutil.which("ffprobe"))
+        checks.append(
+            {
+                "name": "FFmpeg & GPU",
+                "ok": ffmpeg_ok,
+                "latency_ms": 0.0,
+                "detail": f"Encoder: {detect_hardware_encoder()}" if ffmpeg_ok else "FFmpeg missing",
+            }
+        )
+
+        # 6. Configured Integrations summary
+        badges = _connection_badges(settings)
+        checks.append(
+            {
+                "name": "AI SEO Provider",
+                "ok": badges["ai"],
+                "latency_ms": 0.0,
+                "detail": f"{settings.ai_provider} / {settings.ai_model}" if badges["ai"] else "API key not set",
+            }
+        )
+        checks.append(
+            {
+                "name": "YouTube OAuth",
+                "ok": badges["youtube"],
+                "latency_ms": 0.0,
+                "detail": "Token ready" if badges["youtube"] else "Connect in Tab 2",
+            }
+        )
+        checks.append(
+            {
+                "name": "Cloudflare R2",
+                "ok": badges["r2"],
+                "latency_ms": 0.0,
+                "detail": (
+                    f"Staging {'ON' if settings.enable_r2_staging else 'OFF (Backup ready)'}"
+                    if badges["r2"]
+                    else "Optional — Not configured"
+                ),
+            }
+        )
+
+        overall_ok = pg_ok and redis_ok and inbox_ok and ffmpeg_ok
+        return {"overall_ok": overall_ok, "checks": checks}
+
     @app.get("/api/system/prereqs")
     async def api_system_prereqs() -> dict[str, Any]:
         """Report installed local system prerequisites (Python, uv, FFmpeg, Docker, DDEV, GPU)."""
@@ -280,6 +405,33 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
                 return await compute_editor_sla_report(session, days=days)
         finally:
             await engine.dispose()
+
+    @app.post("/api/jobs/{job_id}/cancel")
+    async def api_cancel_job(job_id: str) -> dict[str, Any]:
+        """Cancel an active or pending job cleanly."""
+        settings = _cfg()
+        engine = create_engine(settings.database_url)
+        try:
+            factory = create_session_factory(engine)
+            async with session_scope(factory) as session:
+                res = await session.execute(select(VideoJob).where(VideoJob.id == job_id))
+                job = res.scalar_one_or_none()
+                if job is None:
+                    raise HTTPException(status_code=404, detail="Job not found")
+                job.status = JobStatus.PAUSED
+                job.error_message = "Cancelled by user from dashboard"
+                session.add(
+                    AuditLog(
+                        event_type="job_cancelled",
+                        severity="WARNING",
+                        job_id=job.id,
+                        actor="dashboard",
+                        message=f"Cancelled job {job.bundle_name}",
+                    )
+                )
+        finally:
+            await engine.dispose()
+        return {"ok": True, "job_id": job_id, "status": "cancelled"}
 
     @app.post("/api/jobs/{job_id}/approve")
     async def api_approve_job(job_id: str) -> dict[str, Any]:

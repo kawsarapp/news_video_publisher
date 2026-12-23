@@ -157,11 +157,30 @@
       background: var(--panel); border: 1px solid var(--border);
       border-radius: 14px; padding: 20px;
     }
-    .toast {
-      position: fixed; right: 20px; bottom: 20px; padding: 10px 16px;
-      border-radius: 10px; background: var(--panel-2); border: 1px solid var(--blue);
-      color: var(--text); font-size: 0.84rem; display: none; z-index: 80;
+    .toast-stack {
+      position: fixed; right: 20px; bottom: 20px; display: flex; flex-direction: column;
+      gap: 8px; z-index: 95; max-width: 390px; width: calc(100vw - 40px);
     }
+    .toast-item {
+      display: flex; align-items: flex-start; justify-content: space-between; gap: 10px;
+      padding: 11px 14px; border-radius: 10px; background: var(--panel-2);
+      border: 1px solid var(--blue); border-left: 4px solid var(--blue);
+      color: var(--text); font-size: 0.83rem; box-shadow: 0 8px 24px rgba(0,0,0,.45);
+    }
+    .toast-item.success { border-color: rgba(34,197,94,.5); border-left-color: var(--green); }
+    .toast-item.warn { border-color: rgba(245,158,11,.5); border-left-color: var(--amber); }
+    .toast-item.error { border-color: rgba(239,68,68,.55); border-left-color: var(--red); }
+    .toast-item.info { border-color: rgba(59,130,246,.55); border-left-color: var(--blue); }
+    .toast-close {
+      background: transparent; border: none; color: var(--muted); cursor: pointer;
+      padding: 0 4px; font-size: 1rem; line-height: 1;
+    }
+    .alert-banner {
+      display: none; margin-bottom: 14px; padding: 12px 16px; border-radius: 10px;
+      background: rgba(239,68,68,.15); border: 1px solid rgba(239,68,68,.55);
+      color: #fecaca; font-size: 0.85rem; justify-content: space-between; align-items: center; gap: 10px;
+    }
+    .alert-banner.open { display: flex; }
   </style>
 </head>
 <body>
@@ -175,7 +194,8 @@
     </div>
     <div class="controls">
       <span id="user-role-pill" class="pill">admin</span>
-      <button id="btn-scan" class="primary">Scan Inbox</button>
+      <button id="btn-health" class="primary">Health Check</button>
+      <button id="btn-scan">Scan Inbox</button>
       <button id="btn-backup">Backup DB → R2</button>
       <button id="btn-pause" class="danger">Pause (Kill Switch)</button>
       <button id="btn-resume" class="success">Resume</button>
@@ -184,6 +204,10 @@
   </header>
 
   <main>
+    <div id="offline-banner" class="alert-banner">
+      <span id="offline-banner-text">Database or Redis is offline.</span>
+      <button type="button" id="btn-banner-health" class="sm danger">Inspect Health</button>
+    </div>
     <div id="conn-badges" class="badges"></div>
 
     <div class="grid-kpi">
@@ -835,6 +859,23 @@
     </div>
   </div>
 
+  <!-- SYSTEM HEALTH CHECK MODAL -->
+  <div id="health-modal" class="modal-backdrop">
+    <div class="modal" style="max-width:620px;">
+      <div class="section-head">
+        <h2>System Health Check (Live Diagnostics)</h2>
+        <div style="display:flex; gap:8px;">
+          <button type="button" id="btn-health-rerun" class="sm primary">Re-Run Check</button>
+          <button type="button" id="health-modal-close" class="sm">Exit / Close</button>
+        </div>
+      </div>
+      <div id="health-overall" style="margin-bottom:12px;"></div>
+      <div id="health-list" class="log-list" style="max-height:420px;">
+        <div class="muted">Running diagnostics...</div>
+      </div>
+    </div>
+  </div>
+
   <!-- RBAC LOGIN OVERLAY (only shown when DASHBOARD_AUTH_ENABLED=true) -->
   <div id="login-modal" class="modal-backdrop">
     <div class="modal" style="max-width:400px;">
@@ -856,7 +897,7 @@
     </div>
   </div>
 
-  <div id="toast" class="toast"></div>
+  <div id="toast-stack" class="toast-stack"></div>
 
   <script>
     let latestJobs = [];
@@ -864,13 +905,122 @@
     let configLoaded = false;
     let playlistKeys = ["general_news", "breaking_news", "politics", "economy", "sports", "international", "technology", "entertainment"];
 
-    function showToast(msg) {
-      const el = document.getElementById("toast");
-      el.textContent = msg;
-      el.style.display = "block";
-      clearTimeout(window._toastTimer);
-      window._toastTimer = setTimeout(() => { el.style.display = "none"; }, 3800);
+    function showToast(msg, type = "info", durationMs = 4200) {
+      const stack = document.getElementById("toast-stack");
+      const item = document.createElement("div");
+      item.className = "toast-item " + type;
+
+      const labels = {
+        info: "[PROCESSING] ",
+        success: "[DONE] ",
+        warn: "[NOTICE] ",
+        error: "[ERROR] ",
+      };
+      const textSpan = document.createElement("span");
+      textSpan.textContent = (labels[type] || "") + msg;
+
+      const closeBtn = document.createElement("button");
+      closeBtn.type = "button";
+      closeBtn.className = "toast-close";
+      closeBtn.textContent = "×";
+      closeBtn.onclick = () => item.remove();
+
+      item.appendChild(textSpan);
+      item.appendChild(closeBtn);
+      stack.appendChild(item);
+
+      while (stack.children.length > 5) stack.firstChild.remove();
+      if (durationMs > 0) {
+        setTimeout(() => { if (item.parentNode) item.remove(); }, durationMs);
+      }
+      return item;
     }
+
+    async function runButtonAction(btn, busyLabel, actionFn) {
+      const origText = btn ? btn.textContent : "";
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = busyLabel;
+      }
+      const pendingToast = showToast(busyLabel, "info", 0);
+      try {
+        await actionFn();
+      } catch (err) {
+        showToast(String(err && err.message ? err.message : err), "error", 6000);
+      } finally {
+        if (pendingToast && pendingToast.parentNode) pendingToast.remove();
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = origText;
+        }
+      }
+    }
+
+    async function runHealthCheck(openModal = true) {
+      const modal = document.getElementById("health-modal");
+      const list = document.getElementById("health-list");
+      const overall = document.getElementById("health-overall");
+      if (openModal) modal.classList.add("open");
+      list.textContent = "";
+      const loading = document.createElement("div");
+      loading.className = "muted";
+      loading.textContent = "Checking PostgreSQL, Redis, Inbox, Disk, FFmpeg & APIs...";
+      list.appendChild(loading);
+
+      try {
+        const res = await fetch("/api/system/health");
+        if (!res.ok) throw new Error("Health endpoint returned HTTP " + res.status);
+        const d = await res.json();
+
+        overall.textContent = "";
+        overall.appendChild(
+          makePill(
+            d.overall_ok ? "ALL CORE SYSTEMS HEALTHY ✓" : "ATTENTION NEEDED — SEE RED ITEMS BELOW",
+            d.overall_ok ? "ok" : "err"
+          )
+        );
+        list.textContent = "";
+        for (const c of d.checks || []) {
+          const row = document.createElement("div");
+          row.className = "log-item " + (c.ok ? "" : "ERROR");
+          row.style.display = "flex";
+          row.style.justifyContent = "space-between";
+          row.style.alignItems = "center";
+          row.style.gap = "10px";
+
+          const left = document.createElement("div");
+          const title = document.createElement("div");
+          title.style.fontWeight = "600";
+          title.textContent = c.name + (c.latency_ms ? " (" + c.latency_ms + " ms)" : "");
+          const detail = document.createElement("div");
+          detail.className = "muted mono";
+          detail.textContent = c.detail;
+          left.appendChild(title);
+          left.appendChild(detail);
+
+          row.appendChild(left);
+          row.appendChild(makePill(c.ok ? "OK ✓" : "ISSUE ✗", c.ok ? "ok" : "err"));
+          list.appendChild(row);
+        }
+        showToast(
+          d.overall_ok ? "Health Check passed — all core services healthy!" : "Health Check found issues.",
+          d.overall_ok ? "success" : "warn"
+        );
+      } catch (err) {
+        showToast("Health Check failed: " + err.message, "error");
+      }
+    }
+
+    document.getElementById("btn-health").onclick = () => runHealthCheck(true);
+    document.getElementById("btn-banner-health").onclick = () => runHealthCheck(true);
+    document.getElementById("btn-health-rerun").onclick = () => runHealthCheck(true);
+    document.getElementById("health-modal-close").onclick = () => {
+      document.getElementById("health-modal").classList.remove("open");
+      showToast("Closed Health Check panel.", "warn", 2200);
+    };
+    document.getElementById("health-modal").onclick = (e) => {
+      if (e.target.id === "health-modal") document.getElementById("health-modal").classList.remove("open");
+    };
 
     function makePill(text, cls) {
       const span = document.createElement("span");
@@ -951,18 +1101,28 @@
       refreshAll();
     }
 
-    document.getElementById("btn-save-seo").onclick = () => saveJobSeo(false);
-    document.getElementById("btn-save-retry").onclick = () => saveJobSeo(true);
+    document.getElementById("btn-save-seo").onclick = () =>
+      runButtonAction(document.getElementById("btn-save-seo"), "Saving SEO...", () => saveJobSeo(false));
+    document.getElementById("btn-save-retry").onclick = () =>
+      runButtonAction(document.getElementById("btn-save-retry"), "Saving & Re-Queueing...", () => saveJobSeo(true));
     document.getElementById("btn-delete-job").onclick = async () => {
-      const id = document.getElementById("edit-job-id").value;
-      const res = await fetch("/api/jobs/" + encodeURIComponent(id), { method: "DELETE" });
-      if (res.ok) {
-        document.getElementById("job-modal").classList.remove("open");
-        showToast("Job deleted.");
-        refreshAll();
+      if (!window.confirm("Delete this job permanently?")) {
+        showToast("Delete cancelled.", "warn");
+        return;
       }
+      const id = document.getElementById("edit-job-id").value;
+      await runButtonAction(document.getElementById("btn-delete-job"), "Deleting...", async () => {
+        const res = await fetch("/api/jobs/" + encodeURIComponent(id), { method: "DELETE" });
+        if (!res.ok) throw new Error("Failed to delete job");
+        document.getElementById("job-modal").classList.remove("open");
+        showToast("Job deleted successfully.", "success");
+        refreshAll();
+      });
     };
-    document.getElementById("modal-close").onclick = () => document.getElementById("job-modal").classList.remove("open");
+    document.getElementById("modal-close").onclick = () => {
+      document.getElementById("job-modal").classList.remove("open");
+      showToast("Exited SEO editor.", "warn", 2000);
+    };
     document.getElementById("job-modal").onclick = (e) => {
       if (e.target.id === "job-modal") document.getElementById("job-modal").classList.remove("open");
     };
@@ -1093,16 +1253,53 @@
         editBtn.onclick = () => openJobModal(item);
         tdAct.appendChild(editBtn);
 
-        if (item.status === "failed" || item.status === "partial_failed") {
+        if (item.status === "pending_approval") {
+          const appBtn = document.createElement("button");
+          appBtn.className = "sm success";
+          appBtn.style.marginLeft = "6px";
+          appBtn.textContent = "Approve";
+          appBtn.onclick = () =>
+            runButtonAction(appBtn, "Approving...", async () => {
+              const r = await fetch("/api/jobs/" + encodeURIComponent(item.id) + "/approve", { method: "POST" });
+              if (!r.ok) throw new Error("Approve failed");
+              showToast("Approved & queued: " + item.bundle_name, "success");
+              refreshAll();
+            });
+          tdAct.appendChild(appBtn);
+        }
+
+        if (["pending", "pending_approval", "seo_processing", "uploading"].includes(item.status)) {
+          const cancelBtn = document.createElement("button");
+          cancelBtn.className = "sm danger";
+          cancelBtn.style.marginLeft = "6px";
+          cancelBtn.textContent = "Cancel";
+          cancelBtn.onclick = async () => {
+            if (!window.confirm("Cancel upload for " + item.bundle_name + "?")) {
+              showToast("Cancellation aborted.", "warn");
+              return;
+            }
+            await runButtonAction(cancelBtn, "Cancelling...", async () => {
+              const r = await fetch("/api/jobs/" + encodeURIComponent(item.id) + "/cancel", { method: "POST" });
+              if (!r.ok) throw new Error("Cancel failed");
+              showToast("Cancelled job: " + item.bundle_name, "warn");
+              refreshAll();
+            });
+          };
+          tdAct.appendChild(cancelBtn);
+        }
+
+        if (["failed", "partial_failed", "paused", "dlq"].includes(item.status)) {
           const retryBtn = document.createElement("button");
           retryBtn.className = "sm primary";
           retryBtn.style.marginLeft = "6px";
           retryBtn.textContent = "Retry";
-          retryBtn.onclick = async () => {
-            await fetch("/api/jobs/" + encodeURIComponent(item.id) + "/retry", { method: "POST" });
-            showToast("Re-queued " + item.bundle_name);
-            refreshAll();
-          };
+          retryBtn.onclick = () =>
+            runButtonAction(retryBtn, "Retrying...", async () => {
+              const r = await fetch("/api/jobs/" + encodeURIComponent(item.id) + "/retry", { method: "POST" });
+              if (!r.ok) throw new Error("Retry failed");
+              showToast("Re-queued: " + item.bundle_name, "success");
+              refreshAll();
+            });
           tdAct.appendChild(retryBtn);
         }
 
@@ -1158,6 +1355,17 @@
       badges.appendChild(makePill("PostgreSQL: " + (d.db_ok ? "OK" : "DOWN"), d.db_ok ? "ok" : "err"));
       for (const [key, ok] of Object.entries(d.connections || {})) {
         badges.appendChild(makePill(key.toUpperCase() + ": " + (ok ? "Connected" : "Not Set"), ok ? "ok" : ""));
+      }
+
+      const banner = document.getElementById("offline-banner");
+      const bannerText = document.getElementById("offline-banner-text");
+      if (!d.db_ok || d.redis_state === "UNREACHABLE") {
+        bannerText.textContent = !d.db_ok
+          ? "PostgreSQL database is offline — start DDEV / Docker (`ddev start`) and click Health Check."
+          : "Redis queue is unreachable — start DDEV / Docker and click Health Check.";
+        banner.classList.add("open");
+      } else {
+        banner.classList.remove("open");
       }
     }
 
@@ -1564,21 +1772,21 @@
       }
     }
 
-    document.getElementById("btn-save-export-root").onclick = async () => {
-      const pathVal = document.getElementById("export-root-input").value.trim();
-      const res = await fetch("/api/export-folders/configure", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ inbox_dir: pathVal || null, create_subfolders: true }),
-      });
-      const d = await res.json();
-      if (res.ok) {
-        showToast("Export folder ready (" + (d.created_subfolders || []).length + " route folders created)!");
+    document.getElementById("btn-save-export-root").onclick = () => {
+      const btn = document.getElementById("btn-save-export-root");
+      runButtonAction(btn, "Saving & Creating Folders...", async () => {
+        const pathVal = document.getElementById("export-root-input").value.trim();
+        const res = await fetch("/api/export-folders/configure", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ inbox_dir: pathVal || null, create_subfolders: true }),
+        });
+        const d = await res.json();
+        if (!res.ok) throw new Error(d.detail || "Could not create folder");
+        showToast("Export folder saved (" + (d.created_subfolders || []).length + " subfolder(s) ready)!", "success");
         refreshExportFolders();
         refreshOverview();
-      } else {
-        showToast("Error: " + (d.detail || "Could not create folder"));
-      }
+      });
     };
 
     document.getElementById("btn-refresh-accts").onclick = refreshAccounts;
@@ -1707,52 +1915,60 @@
       xhr.send(fd);
     };
 
-    async function triggerBackup() {
-      showToast("Running PostgreSQL → Cloudflare R2 backup...");
-      const res = await fetch("/api/control/backup", { method: "POST" });
-      if (res.ok) {
-        showToast("Backup completed & uploaded to R2!");
-        refreshAll();
-      } else {
+    async function triggerBackup(btn) {
+      await runButtonAction(btn, "Backing up DB → R2...", async () => {
+        const res = await fetch("/api/control/backup", { method: "POST" });
         const d = await res.json();
-        showToast("Backup error: " + (d.detail || "failed"));
-      }
+        if (!res.ok) throw new Error(d.detail || "Backup failed");
+        showToast("Backup complete: " + (d.file || "OK") + (d.r2_uploaded ? " (Uploaded to R2 ✓)" : ""), "success");
+        refreshAll();
+      });
     }
 
-    document.getElementById("btn-backup").onclick = triggerBackup;
-    document.getElementById("btn-backup-2").onclick = triggerBackup;
-    document.getElementById("btn-refresh-quar").onclick = refreshOps;
-
-    document.getElementById("btn-save-mode").onclick = async () => {
-      const dryRun = document.getElementById("mode-dry-run").value === "true";
-      const privacy = document.getElementById("mode-privacy").value;
-      const res = await fetch("/api/settings/mode", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ dry_run: dryRun, youtube_privacy_status: privacy }),
+    document.getElementById("btn-backup").onclick = () => triggerBackup(document.getElementById("btn-backup"));
+    document.getElementById("btn-backup-2").onclick = () => triggerBackup(document.getElementById("btn-backup-2"));
+    document.getElementById("btn-refresh-quar").onclick = () =>
+      runButtonAction(document.getElementById("btn-refresh-quar"), "Refreshing...", async () => {
+        await refreshOps();
+        showToast("Quarantine list updated.", "success", 2200);
       });
-      if (res.ok) {
-        showToast("Mode updated: " + (dryRun ? "DRY_RUN" : "LIVE (" + privacy + ")"));
-        refreshAll();
-      }
-    };
 
-    document.getElementById("btn-pause").onclick = async () => {
-      await fetch("/api/control/pause", { method: "POST" });
-      showToast("Kill Switch ACTIVE — all workers paused.");
-      refreshAll();
-    };
-    document.getElementById("btn-resume").onclick = async () => {
-      await fetch("/api/control/resume", { method: "POST" });
-      showToast("Kill Switch cleared — workers running.");
-      refreshAll();
-    };
-    document.getElementById("btn-scan").onclick = async () => {
-      const res = await fetch("/api/control/scan-inbox", { method: "POST" });
-      const d = await res.json();
-      showToast("Inbox scanned: " + d.queued + " enqueued, " + d.skipped + " duplicate(s) skipped.");
-      refreshAll();
-    };
+    document.getElementById("btn-save-mode").onclick = () =>
+      runButtonAction(document.getElementById("btn-save-mode"), "Saving Mode...", async () => {
+        const dryRun = document.getElementById("mode-dry-run").value === "true";
+        const privacy = document.getElementById("mode-privacy").value;
+        const res = await fetch("/api/settings/mode", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ dry_run: dryRun, youtube_privacy_status: privacy }),
+        });
+        if (!res.ok) throw new Error("Failed to save mode");
+        showToast("Mode updated: " + (dryRun ? "DRY_RUN (Safe)" : "LIVE (" + privacy + ")"), "success");
+        refreshAll();
+      });
+
+    document.getElementById("btn-pause").onclick = () =>
+      runButtonAction(document.getElementById("btn-pause"), "Pausing...", async () => {
+        const r = await fetch("/api/control/pause", { method: "POST" });
+        if (!r.ok) throw new Error("Pause failed");
+        showToast("Kill Switch ACTIVE — all workers paused.", "warn");
+        refreshAll();
+      });
+    document.getElementById("btn-resume").onclick = () =>
+      runButtonAction(document.getElementById("btn-resume"), "Resuming...", async () => {
+        const r = await fetch("/api/control/resume", { method: "POST" });
+        if (!r.ok) throw new Error("Resume failed");
+        showToast("Kill Switch cleared — workers running.", "success");
+        refreshAll();
+      });
+    document.getElementById("btn-scan").onclick = () =>
+      runButtonAction(document.getElementById("btn-scan"), "Scanning Inbox...", async () => {
+        const res = await fetch("/api/control/scan-inbox", { method: "POST" });
+        const d = await res.json();
+        if (!res.ok) throw new Error(d.detail || "Inbox scan failed");
+        showToast("Scan complete: " + d.queued + " enqueued, " + d.skipped + " duplicate(s) skipped.", "success");
+        refreshAll();
+      });
     document.getElementById("status-filter").onchange = refreshJobs;
     document.getElementById("search-input").oninput = renderJobsTable;
     document.getElementById("btn-seo-test").onclick = async () => {
