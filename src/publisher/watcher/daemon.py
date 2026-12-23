@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import shutil
 from pathlib import Path
 
@@ -11,13 +12,26 @@ from arq import create_pool
 from arq.connections import RedisSettings
 from sqlalchemy import select
 
-from publisher.config import Settings
+from publisher.config import Settings, get_settings
 from publisher.db.models import AuditLog, JobStatus, VideoJob
 from publisher.db.session import create_engine, create_session_factory, session_scope
 from publisher.security.sanitizer import sanitize_editor_text
-from publisher.watcher.inbox import ExportBundle, discover_ready_bundles
+from publisher.watcher.inbox import HIGH_PRIORITY_PREFIXES, ExportBundle, discover_ready_bundles
 
 logger = structlog.get_logger(__name__)
+
+
+def extract_title_from_filename(stem: str) -> str:
+    """Turn an editor's exported filename into a clean news title if no .txt sidecar exists."""
+    cleaned = stem.strip()
+    lower = cleaned.lower()
+    for prefix in HIGH_PRIORITY_PREFIXES:
+        if lower.startswith(prefix):
+            cleaned = cleaned[len(prefix) :]
+            break
+    cleaned = re.sub(r"[_\-]+", " ", cleaned)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
+    return sanitize_editor_text(cleaned)
 
 
 def _move_bundle_to_processing(bundle: ExportBundle, processing_dir: Path) -> tuple[Path, Path | None, Path | None]:
@@ -58,6 +72,8 @@ async def enqueue_discovered_bundles(settings: Settings) -> tuple[int, int]:
                 raw_text = sanitize_editor_text(
                     bundle.metadata_file.path.read_text(encoding="utf-8", errors="replace")
                 )
+            if not raw_text:
+                raw_text = extract_title_from_filename(bundle.stem)
 
             async with session_scope(session_factory) as session:
                 existing = await session.execute(
@@ -110,7 +126,7 @@ async def enqueue_discovered_bundles(settings: Settings) -> tuple[int, int]:
 
 
 async def run_watch_loop(settings: Settings, *, poll_interval_seconds: float = 3.0) -> None:
-    """Continuously poll inbox directory until interrupted."""
+    """Continuously poll inbox directory until interrupted (dynamically reloads INBOX_DIR)."""
     settings.ensure_directories()
     logger.info(
         "inbox_watcher_started",
@@ -120,7 +136,8 @@ async def run_watch_loop(settings: Settings, *, poll_interval_seconds: float = 3
     )
     while True:
         try:
-            queued, skipped = await enqueue_discovered_bundles(settings)
+            current = get_settings()
+            queued, skipped = await enqueue_discovered_bundles(current)
             if queued or skipped:
                 logger.info("watch_cycle_complete", queued=queued, skipped=skipped)
         except (OSError, RuntimeError, ValueError) as exc:

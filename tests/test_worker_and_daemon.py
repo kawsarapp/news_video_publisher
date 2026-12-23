@@ -5,13 +5,24 @@ from __future__ import annotations
 from pathlib import Path
 
 from publisher.config import Settings
+from publisher.dashboard.accounts_routes import sanitize_route_tag
 from publisher.queue.worker import build_active_uploaders
 from publisher.security.validator import ValidatedFile
 from publisher.uploaders.base import DryRunUploader
 from publisher.uploaders.facebook import FacebookUploader
 from publisher.uploaders.youtube import YouTubeUploader
-from publisher.watcher.daemon import _move_bundle_to_processing
+from publisher.watcher.daemon import _move_bundle_to_processing, extract_title_from_filename
 from publisher.watcher.inbox import ExportBundle
+
+
+def test_extract_title_from_filename_and_sanitize_route() -> None:
+    assert (
+        extract_title_from_filename("breaking_ঢাকায়_নতুন_মেট্রোরেল-উদ্বোধন")
+        == "ঢাকায় নতুন মেট্রোরেল উদ্বোধন"
+    )
+    assert extract_title_from_filename("sports_final_match") == "sports final match"
+    assert sanitize_route_tag("MM Tee News!") == "mm_tee_news"
+    assert sanitize_route_tag("   ") == "all"
 
 
 def test_dry_run_always_uses_dry_run_uploaders() -> None:

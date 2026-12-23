@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import secrets
 import urllib.parse
 from pathlib import Path
@@ -47,6 +48,35 @@ class FacebookDiscoverRequest(BaseModel):
 class AccountUpdateRequest(BaseModel):
     is_active: bool | None = None
     privacy_status: Literal["private", "unlisted", "public"] | None = None
+    route_tag: str | None = Field(default=None, max_length=64)
+
+
+class ExportFolderConfigRequest(BaseModel):
+    inbox_dir: str | None = Field(default=None, max_length=500)
+    create_subfolders: bool = True
+
+
+_SAFE_ROUTE_RE = re.compile(r"[^a-z0-9_-]+")
+
+
+def sanitize_route_tag(raw: str) -> str:
+    """Normalize a user-provided folder/route tag into a safe lowercase folder name."""
+    cleaned = _SAFE_ROUTE_RE.sub("_", raw.strip().lower()).strip("_-")
+    return cleaned[:48] or "all"
+
+
+def _upsert_env_key(env_path: Path, key: str, value: str) -> None:
+    if not env_path.is_file():
+        return
+    safe_val = value.replace("\r", "").replace("\n", "").strip()
+    content = env_path.read_text(encoding="utf-8")
+    pattern = re.compile(rf"^{re.escape(key)}=.*$", re.MULTILINE)
+    line = f"{key}={safe_val}"
+    if pattern.search(content):
+        content = pattern.sub(line, content, count=1)
+    else:
+        content = content.rstrip() + f"\n{line}\n"
+    env_path.write_text(content, encoding="utf-8")
 
 
 def build_accounts_router(settings_override: Settings | None = None) -> APIRouter:
@@ -77,6 +107,7 @@ def build_accounts_router(settings_override: Settings | None = None) -> APIRoute
                         "email": a.email or "",
                         "is_active": a.is_active,
                         "privacy_status": a.privacy_status,
+                        "route_tag": a.route_tag or "all",
                         "has_token": Path(a.credentials_path).is_file(),
                         "created_at": a.created_at.isoformat(),
                     }
@@ -327,16 +358,115 @@ def build_accounts_router(settings_override: Settings | None = None) -> APIRoute
                     acct.is_active = body.is_active
                 if body.privacy_status is not None:
                     acct.privacy_status = body.privacy_status
+                if body.route_tag is not None:
+                    acct.route_tag = sanitize_route_tag(body.route_tag)
                 session.add(
                     AuditLog(
                         event_type="account_updated",
                         actor="dashboard",
-                        message=f"Updated {acct.account_name}: active={acct.is_active}, privacy={acct.privacy_status}",
+                        message=(
+                            f"Updated {acct.account_name}: active={acct.is_active}, "
+                            f"privacy={acct.privacy_status}, route={acct.route_tag}"
+                        ),
                     )
                 )
         finally:
             await engine.dispose()
         return {"ok": True, "id": account_id}
+
+    @router.get("/api/export-folders")
+    async def list_export_folders() -> dict[str, Any]:
+        """Return the active Export Root Folder and every channel/page route subfolder."""
+        settings = _cfg()
+        root = settings.inbox_dir
+        if not root.is_absolute():
+            root = (PROJECT_ROOT / root).resolve()
+
+        engine = create_engine(settings.database_url)
+        try:
+            factory = create_session_factory(engine)
+            async with session_scope(factory) as session:
+                accounts = (
+                    await session.execute(
+                        select(ConnectedAccount).order_by(ConnectedAccount.account_name)
+                    )
+                ).scalars().all()
+        finally:
+            await engine.dispose()
+
+        route_map: dict[str, list[str]] = {"all": [], "breaking": []}
+        for acct in accounts:
+            if not acct.is_active:
+                continue
+            tag = sanitize_route_tag(acct.route_tag or "all")
+            label = f"{acct.platform.value.upper()}: {acct.account_name}"
+            route_map.setdefault(tag, []).append(label)
+            if tag == "all":
+                route_map["breaking"].append(label)
+
+        folders: list[dict[str, Any]] = []
+        for tag, targets in route_map.items():
+            folder_path = root if tag == "all" else (root / tag)
+            folders.append(
+                {
+                    "route_tag": tag,
+                    "path": str(folder_path),
+                    "exists": folder_path.is_dir(),
+                    "priority": "BREAKING (Instant)" if tag == "breaking" else "Normal",
+                    "targets": targets or (["All active channels"] if tag in {"all", "breaking"} else []),
+                }
+            )
+
+        return {
+            "inbox_dir_configured": str(settings.inbox_dir),
+            "inbox_dir_resolved": str(root),
+            "folders": folders,
+        }
+
+    @router.post("/api/export-folders/configure")
+    async def configure_export_folders(body: ExportFolderConfigRequest) -> dict[str, Any]:
+        """Set custom Editor Export Folder (e.g. D:\\NewsExports) and create route subfolders."""
+        settings = _cfg()
+        if body.inbox_dir and body.inbox_dir.strip():
+            new_path = Path(body.inbox_dir.strip())
+            if not new_path.is_absolute():
+                new_path = (PROJECT_ROOT / new_path).resolve()
+            new_path.mkdir(parents=True, exist_ok=True)
+            _upsert_env_key(PROJECT_ROOT / ".env", "INBOX_DIR", str(new_path))
+            root = new_path
+        else:
+            root = settings.inbox_dir
+            if not root.is_absolute():
+                root = (PROJECT_ROOT / root).resolve()
+            root.mkdir(parents=True, exist_ok=True)
+
+        created: list[str] = []
+        if body.create_subfolders:
+            engine = create_engine(settings.database_url)
+            try:
+                factory = create_session_factory(engine)
+                async with session_scope(factory) as session:
+                    accounts = (await session.execute(select(ConnectedAccount))).scalars().all()
+                    tags = {"breaking"} | {
+                        sanitize_route_tag(a.route_tag or "all")
+                        for a in accounts
+                        if (a.route_tag or "all") != "all"
+                    }
+                    for tag in sorted(tags):
+                        sub = root / tag
+                        sub.mkdir(parents=True, exist_ok=True)
+                        created.append(str(sub))
+                    session.add(
+                        AuditLog(
+                            event_type="export_folders_configured",
+                            actor="dashboard",
+                            message=f"Configured export root {root} with {len(created)} subfolder(s)",
+                        )
+                    )
+            finally:
+                await engine.dispose()
+
+        return {"ok": True, "inbox_dir": str(root), "created_subfolders": created}
 
     @router.delete("/api/accounts/{account_id}")
     async def delete_account(account_id: str) -> dict[str, Any]:
