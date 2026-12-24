@@ -45,6 +45,7 @@ data/backups/*
 .ddev/mutagen/
 
 # Build / release bundles
+build/
 dist/
 
 # OS / IDE

@@ -1,0 +1,124 @@
+name: Release Windows Installer (.exe + .zip)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v1.3.0)"
+        required: true
+        default: "v1.3.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Determine release tag and version
+        id: meta
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            $tag = "${{ github.event.inputs.tag }}"
+          } else {
+            $tag = "${{ github.ref_name }}"
+          }
+          $ver = $tag.TrimStart("v")
+          echo "tag=$tag" >> $env:GITHUB_OUTPUT
+          echo "version=$ver" >> $env:GITHUB_OUTPUT
+          Write-Host "Building Windows Release: tag=$tag version=$ver"
+
+      - name: Setup Python 3.12 (verify tests natively on Windows)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run full test suite on Windows
+        shell: pwsh
+        env:
+          PYTHONUTF8: "1"
+          PYTHONIOENCODING: "utf-8"
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+          ruff check src tests scripts/save_*.py
+          pytest -v
+
+      - name: Stage clean zero-secret release tree
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.meta.outputs.version }}"
+          New-Item -ItemType Directory -Force -Path build\win_stage, dist | Out-Null
+          git archive --format=zip -o build\clean_src.zip HEAD
+          Expand-Archive -Path build\clean_src.zip -DestinationPath build\win_stage -Force
+          # Create portable Windows ZIP
+          Compress-Archive -Path build\win_stage\* -DestinationPath "dist\NewsVideoPublisher-Windows-v$ver.zip" -Force
+
+      - name: Ensure Inno Setup 6 is installed
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          if (-not (Test-Path $iscc)) {
+            throw "Inno Setup 6 (ISCC.exe) not found!"
+          }
+          Write-Host "Found ISCC: $iscc"
+
+      - name: Compile native Windows Setup .exe installer
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.meta.outputs.version }}"
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          & $iscc "/DMyAppVersion=$ver" "installer\windows\NewsVideoPublisher.iss"
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+          Get-ChildItem dist | Format-Table Name, Length
+
+      - name: Generate SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem dist\*.exe, dist\*.zip
+          $lines = foreach ($f in $files) {
+            $h = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower()
+            "$h  $($f.Name)"
+          }
+          Set-Content -Path dist\SHA256SUMS.txt -Value $lines -Encoding UTF8
+          Get-Content dist\SHA256SUMS.txt
+
+      - name: Publish GitHub Release with .exe & .zip assets
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "News Video Publisher ${{ steps.meta.outputs.tag }} (Windows .exe Installer + Portable ZIP)"
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          body: |
+            ## News Video Publisher ${{ steps.meta.outputs.tag }} — Windows 10/11 & Linux Release
+
+            ### Windows 10/11 — 1-Click `.exe` Installer (Recommended)
+            1. Download **`NewsVideoPublisher-Setup-v${{ steps.meta.outputs.version }}.exe`** below.
+            2. Run the Setup Wizard (`Next → Next → Install`) — automatically installs to `C:\NewsVideoPublisher`, sets permissions, enables Windows LongPaths (`>260 chars`), creates Desktop & Start Menu shortcuts, and launches the first-time tools setup.
+            3. Open **http://127.0.0.1:8787** → complete **First-Time Admin Register** → connect YouTube in **Tab 2** via 1-Click `client_secret.json` Upload or Client ID/Secret paste!
+
+            ### Key Highlights in ${{ steps.meta.outputs.tag }}
+            - **Native Windows `.exe` Setup Wizard** (Inno Setup 6 + custom icon + Desktop shortcut + Uninstaller)
+            - **First-Run Onboarding:** Automatically opens **Register Admin** on first install, then **Sign In** on subsequent launches
+            - **1-Click Easy YouTube OAuth Setup:** Upload `client_secret_*.json` or paste Client ID/Secret directly in Tab 2 (zero CLI / zero folder hunting)
+            - **100% Dynamic UI:** Zero hardcoded channel names or personal paths; OS-aware placeholders & CLI hints
+            - **Upgraded Live Queue (30/page):** Manual `↻ Refresh`, Auto-Refresh (`3s/5s/15s/Off`), Quick Status Chips with counts, Route/Folder Filter, Sort, Bulk Actions (`Retry`, `⚡ Make Breaking`, `Approve`, `Delete`), `DRY-RUN` badges, and Windows Excel UTF-8 BOM Bangla CSV Export
+            - **Full Windows Hardening:** Fixed Windows backslash `re.sub` Export Folder crash, Explorer `"Copy as path"` quotes, UTF-8 Bangla encoding (`PYTHONUTF8=1`), `[WinError 32]` file-lock retry, LongPaths (`>260 chars`), same-drive `.nvp_processing` instant move, and WSL2 4GB RAM guard
+          files: |
+            dist/NewsVideoPublisher-Setup-v${{ steps.meta.outputs.version }}.exe
+            dist/NewsVideoPublisher-Windows-v${{ steps.meta.outputs.version }}.zip
+            dist/SHA256SUMS.txt

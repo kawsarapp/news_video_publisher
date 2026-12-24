@@ -2,7 +2,12 @@
 
 এই ভার্সনটি **Native Windows 10/11**-এর জন্য বিশেষভাবে তৈরি — এতে **DDEV লাগবে না**, কোনো Linux কমান্ড লিখতে হবে না!
 
-## মাত্র ২ ক্লিকে চালু করুন
+## সবচেয়ে সহজ উপায়: ১-ক্লিক `.exe` ইনস্টলার (Recommended)
+1. GitHub Releases থেকে **`NewsVideoPublisher-Setup-v1.3.0.exe`** ডাউনলোড করে ডাবল-ক্লিক করুন।
+2. **Next → Next → Install** দিন — এটি অটোমেটিক `C:\NewsVideoPublisher`-এ ইনস্টল করে, Desktop ও Start Menu শর্টকাট তৈরি করে, Windows LongPaths চালু করে এবং প্রথমবার প্রয়োজনীয় টুল সেটআপ করে দেবে।
+3. ব্রাউজারে **http://127.0.0.1:8787** ওপেন হলে প্রথমে আপনার **Admin অ্যাকাউন্ট Register** করুন।
+
+## অথবা Portable ZIP দিয়ে মাত্র ২ ক্লিকে চালু করুন
 
 ### ধাপ ১: প্রয়োজনীয় টুল ও পারমিশন অটো-ইনস্টল (শুধু প্রথমবার)
 1. প্রজেক্ট ফোল্ডারটি `C:\NewsVideoPublisher` বা `D:\NewsVideoPublisher`-এ রাখুন *(Read-only `Program Files`-এ নয়)*।
