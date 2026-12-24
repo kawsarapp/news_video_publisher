@@ -121,7 +121,15 @@ def optimize_video_for_upload(
             str(output_path),
         ]
 
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=1800, check=False)
+    proc = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=1800,
+        check=False,
+    )
     if proc.returncode != 0 or not output_path.is_file():
         logger.warning(
             "gpu_optimize_failed_using_original",

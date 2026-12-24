@@ -42,6 +42,8 @@ def run_cross_platform_backup(
             cwd=str(project_root),
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=300,
             check=False,
         )

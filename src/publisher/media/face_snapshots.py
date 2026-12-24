@@ -83,6 +83,14 @@ def measure_sharpness(frame_bgr: np.ndarray) -> float:
     return float(cv2.Laplacian(gray, cv2.CV_64F).var())
 
 
+def _write_jpeg_unicode_safe(path: Path, image_bgr: np.ndarray, quality: int = 92) -> None:
+    """Write JPEG via imencode + Path.write_bytes so Windows Bangla/Unicode paths never fail."""
+    ok, buf = cv2.imencode(".jpg", image_bgr, [int(cv2.IMWRITE_JPEG_QUALITY), quality])
+    if not ok:
+        raise RuntimeError(f"Failed to encode JPEG snapshot: {path.name}")
+    path.write_bytes(buf.tobytes())
+
+
 def extract_subject_snapshots(
     video_path: Path,
     output_dir: Path,
@@ -135,7 +143,7 @@ def extract_subject_snapshots(
         sharp = round(measure_sharpness(frame), 1)
         frame_name = f"frame_{i:02d}_{int(ts)}s.jpg"
         frame_path = output_dir / frame_name
-        cv2.imwrite(str(frame_path), frame, [int(cv2.IMWRITE_JPEG_QUALITY), 92])
+        _write_jpeg_unicode_safe(frame_path, frame, quality=92)
         snapshots.append(
             SubjectSnapshot(
                 filename=frame_name,
@@ -155,7 +163,7 @@ def extract_subject_snapshots(
                 continue
             subj_name = f"subject_{i:02d}_{j}_{int(ts)}s.jpg"
             subj_path = output_dir / subj_name
-            cv2.imwrite(str(subj_path), crop, [int(cv2.IMWRITE_JPEG_QUALITY), 92])
+            _write_jpeg_unicode_safe(subj_path, crop, quality=92)
             snapshots.append(
                 SubjectSnapshot(
                     filename=subj_name,

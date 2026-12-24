@@ -4,6 +4,12 @@ $ErrorActionPreference = "Stop"
 $RootDir = Split-Path -Parent $PSScriptRoot
 Set-Location $RootDir
 
+# Force UTF-8 globally across all Windows Python child processes (prevents Bangla cp1252 crashes)
+$env:PYTHONUTF8 = "1"
+$env:PYTHONIOENCODING = "utf-8"
+$env:PYTHONUNBUFFERED = "1"
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+
 $LogDir = Join-Path $RootDir "data\logs"
 New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 $LogFile = Join-Path $LogDir "windows_start.log"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import secrets
 import urllib.parse
@@ -14,6 +15,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import desc, select
+from sqlalchemy.exc import SQLAlchemyError
 
 from publisher.accounts import (
     GOOGLE_AUTH_URL,
@@ -57,6 +59,9 @@ class ExportFolderConfigRequest(BaseModel):
 
 
 _SAFE_ROUTE_RE = re.compile(r"[^a-z0-9_-]+")
+_INVISIBLE_PATH_CHARS = "\u200e\u200f\u202a\u202b\u202c\u202d\u202e\ufeff"
+_WINDOWS_ILLEGAL_CHARS = re.compile(r'[<>"|?*]')
+_WINDOWS_DRIVE_ONLY = re.compile(r"^[A-Za-z]:$")
 
 
 def sanitize_route_tag(raw: str) -> str:
@@ -65,17 +70,46 @@ def sanitize_route_tag(raw: str) -> str:
     return cleaned[:48] or "all"
 
 
-def _upsert_env_key(env_path: Path, key: str, value: str) -> None:
-    if not env_path.is_file():
-        return
+def normalize_user_folder_path(raw: str) -> str:
+    """Clean Windows Explorer 'Copy as path' quotes, invisible marks, and drive roots."""
+    cleaned = raw.strip().strip(_INVISIBLE_PATH_CHARS).strip()
+    if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in {'"', "'"}:
+        cleaned = cleaned[1:-1].strip().strip(_INVISIBLE_PATH_CHARS).strip()
+    if not cleaned:
+        raise ValueError("Folder path cannot be empty.")
+    if "\x00" in cleaned or "\r" in cleaned or "\n" in cleaned:
+        raise ValueError("Folder path contains invalid control characters.")
+
+    # Normalize bare Windows drive root like "D:" -> "D:\\"
+    if _WINDOWS_DRIVE_ONLY.match(cleaned):
+        cleaned = f"{cleaned}\\"
+
+    # Reject illegal Windows path characters (allow drive colon at index 1, e.g. D:\Exports)
+    check_part = cleaned[2:] if len(cleaned) >= 2 and cleaned[0].isalpha() and cleaned[1] == ":" else cleaned
+    if _WINDOWS_ILLEGAL_CHARS.search(check_part) or ":" in check_part:
+        raise ValueError(f"Folder path contains invalid characters: {cleaned}")
+    return cleaned
+
+
+def _format_env_value(value: str) -> str:
     safe_val = value.replace("\r", "").replace("\n", "").strip()
-    content = env_path.read_text(encoding="utf-8")
+    # Single-quote if value has inline-comment pattern (" #") so python-dotenv keeps it intact
+    if " #" in safe_val and "'" not in safe_val:
+        return f"'{safe_val}'"
+    return safe_val
+
+
+def _upsert_env_key(env_path: Path, key: str, value: str) -> None:
+    env_path.parent.mkdir(parents=True, exist_ok=True)
+    safe_val = _format_env_value(value)
+    content = env_path.read_text(encoding="utf-8") if env_path.is_file() else ""
     pattern = re.compile(rf"^{re.escape(key)}=.*$", re.MULTILINE)
     line = f"{key}={safe_val}"
     if pattern.search(content):
-        content = pattern.sub(line, content, count=1)
+        # Use lambda replacement so Windows backslashes (\N, \U, \t, \1) are NEVER treated as regex escapes
+        content = pattern.sub(lambda _m: line, content, count=1)
     else:
-        content = content.rstrip() + f"\n{line}\n"
+        content = (content.rstrip() + "\n" if content.strip() else "") + f"{line}\n"
     env_path.write_text(content, encoding="utf-8")
 
 
@@ -113,7 +147,7 @@ def build_accounts_router(settings_override: Settings | None = None) -> APIRoute
                     }
                     for a in rows
                 ]
-        except OSError:
+        except (OSError, SQLAlchemyError):
             return {"items": [], "db_ok": False}
         finally:
             await engine.dispose()
@@ -396,7 +430,7 @@ def build_accounts_router(settings_override: Settings | None = None) -> APIRoute
                         )
                     ).scalars().all()
                 )
-        except OSError:
+        except (OSError, SQLAlchemyError):
             accounts = []
         finally:
             await engine.dispose()
@@ -414,11 +448,15 @@ def build_accounts_router(settings_override: Settings | None = None) -> APIRoute
         folders: list[dict[str, Any]] = []
         for tag, targets in route_map.items():
             folder_path = root if tag == "all" else (root / tag)
+            try:
+                folder_exists = folder_path.is_dir()
+            except OSError:
+                folder_exists = False
             folders.append(
                 {
                     "route_tag": tag,
                     "path": str(folder_path),
-                    "exists": folder_path.is_dir(),
+                    "exists": folder_exists,
                     "priority": "BREAKING (Instant)" if tag == "breaking" else "Normal",
                     "targets": targets or (["All active channels"] if tag in {"all", "breaking"} else []),
                 }
@@ -434,18 +472,43 @@ def build_accounts_router(settings_override: Settings | None = None) -> APIRoute
     async def configure_export_folders(body: ExportFolderConfigRequest) -> dict[str, Any]:
         """Set custom Editor Export Folder (e.g. D:\\NewsExports) and create route subfolders."""
         settings = _cfg()
-        if body.inbox_dir and body.inbox_dir.strip():
-            new_path = Path(body.inbox_dir.strip())
-            if not new_path.is_absolute():
-                new_path = (PROJECT_ROOT / new_path).resolve()
-            new_path.mkdir(parents=True, exist_ok=True)
-            _upsert_env_key(PROJECT_ROOT / ".env", "INBOX_DIR", str(new_path))
-            root = new_path
-        else:
-            root = settings.inbox_dir
-            if not root.is_absolute():
-                root = (PROJECT_ROOT / root).resolve()
-            root.mkdir(parents=True, exist_ok=True)
+        try:
+            if body.inbox_dir and body.inbox_dir.strip():
+                cleaned_path = normalize_user_folder_path(body.inbox_dir)
+                new_path = Path(cleaned_path)
+                if not new_path.is_absolute():
+                    new_path = (PROJECT_ROOT / new_path).resolve()
+                new_path.mkdir(parents=True, exist_ok=True)
+                _upsert_env_key(PROJECT_ROOT / ".env", "INBOX_DIR", str(new_path))
+                if "INBOX_DIR" in os.environ:
+                    os.environ["INBOX_DIR"] = str(new_path)
+                root = new_path
+            else:
+                root = settings.inbox_dir
+                if not root.is_absolute():
+                    root = (PROJECT_ROOT / root).resolve()
+                root.mkdir(parents=True, exist_ok=True)
+        except (OSError, ValueError) as exc:
+            engine = create_engine(settings.database_url)
+            try:
+                factory = create_session_factory(engine)
+                async with session_scope(factory) as session:
+                    session.add(
+                        AuditLog(
+                            event_type="export_folder_error",
+                            severity="ERROR",
+                            actor="dashboard",
+                            message=f"Failed to configure export folder '{body.inbox_dir}': {exc}",
+                        )
+                    )
+            except (OSError, SQLAlchemyError):
+                pass
+            finally:
+                await engine.dispose()
+            raise HTTPException(
+                status_code=400,
+                detail=f"Cannot access or create export folder: {exc}",
+            ) from exc
 
         created: list[str] = []
         if body.create_subfolders:
@@ -470,10 +533,16 @@ def build_accounts_router(settings_override: Settings | None = None) -> APIRoute
                             message=f"Configured export root {root} with {len(created)} subfolder(s)",
                         )
                     )
-            except OSError:
-                sub = root / "breaking"
-                sub.mkdir(parents=True, exist_ok=True)
-                created.append(str(sub))
+            except (OSError, SQLAlchemyError):
+                try:
+                    sub = root / "breaking"
+                    sub.mkdir(parents=True, exist_ok=True)
+                    created.append(str(sub))
+                except OSError as exc:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Export folder saved, but subfolder creation failed: {exc}",
+                    ) from exc
             finally:
                 await engine.dispose()
 

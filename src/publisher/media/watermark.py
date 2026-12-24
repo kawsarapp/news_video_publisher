@@ -59,6 +59,8 @@ def apply_channel_watermark(
         ],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=900,
         check=False,
     )

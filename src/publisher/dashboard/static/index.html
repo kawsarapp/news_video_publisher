@@ -454,7 +454,7 @@
           <span class="pill ok">Auto-Watch Every 3s</span>
         </div>
         <p class="muted" style="font-size:0.82rem; margin-top:0;">
-          আপনার পিসির যেকোনো এক্সপোর্ট ফোল্ডার পাথ এখানে দিন (যেমন Windows-এ <span class="mono">D:\NewsExports</span> বা Linux-এ <span class="mono">/home/kawsar/NewsExports</span>)। এডিটর শুধু তার চ্যানেলের ফোল্ডারে ভিডিও এক্সপোর্ট করলেই অটোমেটিক সঠিক চ্যানেল ও পেজে আপলোড হয়ে যাবে!
+          আপনার পিসির যেকোনো এক্সপোর্ট ফোল্ডার পাথ এখানে দিন (যেমন Windows-এ <span class="mono">D:\NewsExports</span> বা Windows Explorer-এর <span class="mono">"Copy as path"</span>, অথবা Linux-এ <span class="mono">/home/kawsar/NewsExports</span>)। এডিটর শুধু তার চ্যানেলের ফোল্ডারে ভিডিও এক্সপোর্ট করলেই অটোমেটিক সঠিক চ্যানেল ও পেজে আপলোড হয়ে যাবে!
         </p>
         <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px;">
           <input id="export-root-input" type="text" style="flex:1; min-width:260px;" placeholder="e.g. D:\NewsExports or ./data/inbox" />
@@ -2007,7 +2007,13 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ inbox_dir: pathVal || null, create_subfolders: true }),
         });
-        const d = await res.json();
+        let d = {};
+        const rawText = await res.text();
+        try {
+          d = rawText ? JSON.parse(rawText) : {};
+        } catch (_) {
+          d = { detail: rawText.slice(0, 220) || ("HTTP " + res.status) };
+        }
         if (!res.ok) throw new Error(d.detail || "Could not create folder");
         showToast("Export folder saved (" + (d.created_subfolders || []).length + " subfolder(s) ready)!", "success");
         refreshExportFolders();

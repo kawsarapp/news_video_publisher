@@ -16,7 +16,9 @@ from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from redis.asyncio import Redis
+from redis.exceptions import RedisError
 from sqlalchemy import desc, func, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import selectinload
 
 from publisher.ai.schemas import SEOOutput
@@ -100,25 +102,30 @@ class CredentialsUpdateRequest(BaseModel):
 
 
 def _upsert_env_file(env_path: Path, updates: dict[str, str]) -> None:
-    if not env_path.is_file():
-        return
-    content = env_path.read_text(encoding="utf-8")
+    env_path.parent.mkdir(parents=True, exist_ok=True)
+    content = env_path.read_text(encoding="utf-8") if env_path.is_file() else ""
     for key, value in updates.items():
         # Prevent newline injection into .env
         safe_val = value.replace("\r", "").replace("\n", "").strip()
+        if " #" in safe_val and "'" not in safe_val:
+            safe_val = f"'{safe_val}'"
         pattern = re.compile(rf"^{re.escape(key)}=.*$", re.MULTILINE)
         line = f"{key}={safe_val}"
         if pattern.search(content):
-            content = pattern.sub(line, content, count=1)
+            # Use lambda replacement so Windows backslashes (\N, \U, \t, \1) are never parsed as regex escapes
+            content = pattern.sub(lambda _m, rep=line: rep, content, count=1)
         else:
-            content = content.rstrip() + f"\n{line}\n"
+            content = (content.rstrip() + "\n" if content.strip() else "") + f"{line}\n"
     env_path.write_text(content, encoding="utf-8")
 
 
 def _count_files(directory: Path) -> int:
-    if not directory.is_dir():
+    try:
+        if not directory.is_dir():
+            return 0
+        return sum(1 for p in directory.iterdir() if p.is_file() and not p.name.startswith("."))
+    except OSError:
         return 0
-    return sum(1 for p in directory.iterdir() if p.is_file() and not p.name.startswith("."))
 
 
 def _connection_badges(settings: Settings) -> dict[str, bool]:
@@ -187,8 +194,8 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
                 total = (await session.execute(select(func.count(VideoJob.id)))).scalar_one()
                 pg_ok = True
                 pg_detail = f"Connected ({total} jobs)"
-        except OSError as exc:
-            pg_detail = f"Offline ({exc}) — run ddev start"
+        except (OSError, SQLAlchemyError) as exc:
+            pg_detail = f"Offline ({exc}) — click Auto-Fix & Reconnect"
         finally:
             await engine.dispose()
         checks.append(
@@ -215,7 +222,7 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
             await redis.aclose()
             redis_ok = True
             redis_detail = "PAUSED (Kill Switch ON)" if paused in (b"1", "1") else "RUNNING"
-        except OSError as exc:
+        except (OSError, RedisError) as exc:
             redis_detail = f"Offline ({exc})"
         checks.append(
             {
@@ -254,7 +261,10 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
         inbox = settings.inbox_dir
         if not inbox.is_absolute():
             inbox = (PROJECT_ROOT / inbox).resolve()
-        inbox_ok = inbox.is_dir()
+        try:
+            inbox_ok = inbox.is_dir()
+        except OSError:
+            inbox_ok = False
         checks.append(
             {
                 "name": "Export Inbox Folder",
@@ -354,7 +364,7 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
             await redis.aclose()
             paused = val in (b"1", "1")
             redis_state = "PAUSED" if paused else "RUNNING"
-        except OSError:
+        except (OSError, RedisError):
             redis_state = "UNREACHABLE"
 
         counts: dict[str, int] = {status.value: 0 for status in JobStatus}
@@ -368,7 +378,7 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
                 )
                 for status_val, cnt in rows.all():
                     counts[status_val.value] = int(cnt)
-        except OSError:
+        except (OSError, SQLAlchemyError):
             db_ok = False
         finally:
             await engine.dispose()
@@ -409,7 +419,7 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
             factory = create_session_factory(engine)
             async with session_scope(factory) as session:
                 data = await compute_analytics(session)
-        except OSError:
+        except (OSError, SQLAlchemyError):
             data = {
                 "daily": [],
                 "platforms": {},
@@ -645,7 +655,7 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
                     }
                     for j in jobs
                 ]
-        except OSError:
+        except (OSError, SQLAlchemyError):
             return {
                 "items": [],
                 "db_ok": False,
@@ -1071,7 +1081,7 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
                     }
                     for row in logs
                 ]
-        except OSError:
+        except (OSError, SQLAlchemyError):
             return {"items": [], "db_ok": False}
         finally:
             await engine.dispose()

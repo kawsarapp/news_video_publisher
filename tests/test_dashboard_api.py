@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from publisher.config import Settings
+from publisher.dashboard.accounts_routes import _upsert_env_key, normalize_user_folder_path
 from publisher.dashboard.analytics import mask_secret
 from publisher.dashboard.app import (
     STATIC_INDEX,
@@ -69,3 +72,38 @@ def test_connection_badges_never_leak_secrets(tmp_path: Path) -> None:
         "facebook": False,
         "telegram": False,
     }
+
+
+def test_windows_backslash_paths_in_env_upserts(tmp_path: Path) -> None:
+    """Regression: Windows paths with \\N, \\U, \\t, \\1 must never trigger re.sub bad escape."""
+    env = tmp_path / ".env"
+    env.write_text("INBOX_DIR=./data/inbox\nYOUTUBE_TOKEN_PATH=./secrets/t.json\n", encoding="utf-8")
+
+    win_export = r"D:\NewsExports\new\tab\1080p"
+    win_users = r"C:\Users\Editor\Videos\News #1"
+
+    _upsert_env_key(env, "INBOX_DIR", win_export)
+    loaded = Settings(_env_file=env)
+    assert str(loaded.inbox_dir) == win_export
+
+    _upsert_env_file(
+        env,
+        {
+            "INBOX_DIR": win_users,
+            "YOUTUBE_TOKEN_PATH": r"C:\Users\new\secrets\youtube_token.json",
+        },
+    )
+    reloaded = Settings(_env_file=env)
+    assert str(reloaded.inbox_dir) == win_users
+    assert reloaded.youtube_token_path == r"C:\Users\new\secrets\youtube_token.json"
+
+
+def test_normalize_user_folder_path_windows_explorer_quotes() -> None:
+    """Windows Explorer 'Copy as path' quotes, invisible LTR marks, and drive roots."""
+    assert normalize_user_folder_path('  "D:\\News Exports"  ') == r"D:\News Exports"
+    assert normalize_user_folder_path("\u202aC:\\Users\\Kawsar\\Exports\u202c") == r"C:\Users\Kawsar\Exports"
+    assert normalize_user_folder_path("D:") == "D:\\"
+    with pytest.raises(ValueError):
+        normalize_user_folder_path("D:\\Bad*Path?Name")
+    with pytest.raises(ValueError):
+        normalize_user_folder_path('   ""   ')

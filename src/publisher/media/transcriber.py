@@ -72,6 +72,8 @@ def extract_audio_wav(video_path: Path, out_wav: Path) -> Path:
         ],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=120,
         check=False,
     )

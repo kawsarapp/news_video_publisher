@@ -3,6 +3,8 @@ $ErrorActionPreference = "Stop"
 
 $RootDir = Split-Path -Parent $PSScriptRoot
 Set-Location $RootDir
+$env:PYTHONUTF8 = "1"
+$env:PYTHONIOENCODING = "utf-8"
 
 function Refresh-EnvPath {
     $machinePath = [System.Environment]::GetEnvironmentVariable("Path", "Machine")

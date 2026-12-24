@@ -11,6 +11,7 @@ from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 
 from publisher.config import Settings, get_settings
 from publisher.db.models import AuditLog, VideoJob
@@ -88,7 +89,7 @@ def build_thumb_router(settings_override: Settings | None = None) -> APIRouter:
                         message=f"Uploaded custom thumbnail font: {safe_name}",
                     )
                 )
-        except OSError:
+        except (OSError, SQLAlchemyError):
             pass
         finally:
             await engine.dispose()
@@ -119,7 +120,7 @@ def build_thumb_router(settings_override: Settings | None = None) -> APIRouter:
                         message=f"Uploaded custom PNG template: {safe_name}",
                     )
                 )
-        except OSError:
+        except (OSError, SQLAlchemyError):
             pass
         finally:
             await engine.dispose()

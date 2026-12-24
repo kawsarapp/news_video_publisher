@@ -12,7 +12,7 @@ def _upsert_env(content: str, key: str, value: str) -> str:
     pattern = re.compile(rf"^{re.escape(key)}=.*$", re.MULTILINE)
     line = f"{key}={value}"
     if pattern.search(content):
-        return pattern.sub(line, content, count=1)
+        return pattern.sub(lambda _m: line, content, count=1)
     return content.rstrip() + f"\n{line}\n"
 
 

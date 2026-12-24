@@ -11,7 +11,9 @@ from typing import Any
 
 import structlog
 from redis.asyncio import Redis
+from redis.exceptions import RedisError
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
 from publisher.config import Settings, get_settings
 from publisher.db.models import AuditLog, Base
@@ -29,6 +31,8 @@ def _sync_ddev_pg_port_if_needed(project_root: Path) -> str | None:
         cwd=str(project_root),
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=30,
         check=False,
     )
@@ -60,6 +64,8 @@ def _try_start_containers(project_root: Path) -> tuple[bool, str]:
             cwd=str(project_root),
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=120,
             check=False,
         )
@@ -75,6 +81,8 @@ def _try_start_containers(project_root: Path) -> tuple[bool, str]:
             cwd=str(project_root),
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=120,
             check=False,
         )
@@ -104,7 +112,7 @@ async def run_auto_heal(project_root: Path, settings: Settings | None = None) ->
             await conn.execute(text("SELECT 1"))
         pg_ok = True
         steps.append({"step": "PostgreSQL Connection", "ok": True, "detail": "Already online"})
-    except OSError:
+    except (OSError, SQLAlchemyError):
         ok_start, msg = await asyncio.to_thread(_try_start_containers, project_root)
         steps.append({"step": "Container Auto-Start", "ok": ok_start, "detail": msg})
         cfg = get_settings()
@@ -118,7 +126,7 @@ async def run_auto_heal(project_root: Path, settings: Settings | None = None) ->
             await conn.run_sync(Base.metadata.create_all)
         pg_ok = True
         steps.append({"step": "PostgreSQL Schema", "ok": True, "detail": "Tables verified & ready"})
-    except OSError as exc:
+    except (OSError, SQLAlchemyError) as exc:
         steps.append({"step": "PostgreSQL Schema", "ok": False, "detail": str(exc)[:180]})
     finally:
         await engine.dispose()
@@ -131,7 +139,7 @@ async def run_auto_heal(project_root: Path, settings: Settings | None = None) ->
         await redis.aclose()
         redis_ok = True
         steps.append({"step": "Redis 7 Queue", "ok": True, "detail": "Connected & responding (PONG)"})
-    except OSError as exc:
+    except (OSError, RedisError) as exc:
         steps.append({"step": "Redis 7 Queue", "ok": False, "detail": str(exc)[:180]})
 
     # Step 5: Record audit log if DB is online
