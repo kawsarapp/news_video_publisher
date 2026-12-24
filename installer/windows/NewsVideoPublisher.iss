@@ -1,4 +1,4 @@
-; News Video Publisher — Native Windows 10/11 Inno Setup 6 Installer
+; News Video Publisher - Native Windows 10/11 Inno Setup 6 Installer
 ; Builds NewsVideoPublisher-Setup-v<version>.exe with Desktop/Start Menu shortcuts,
 ; automatic user write permissions, Windows LongPaths (>260 chars), and clean Uninstaller.
 
@@ -34,11 +34,9 @@ OutputDir={#OutDir}
 OutputBaseFilename=NewsVideoPublisher-Setup-v{#MyAppVersion}
 SetupIconFile=nvp_icon.ico
 UninstallDisplayIcon={app}\installer\windows\nvp_icon.ico
-Compression=lzma2/ultra64
+Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
-ArchitecturesAllowed=x64
-ArchitecturesInstallIn64BitMode=x64
 CloseApplications=yes
 
 [Languages]
