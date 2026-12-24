@@ -8,10 +8,10 @@ import re
 import secrets
 import urllib.parse
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 import httpx
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import desc, select
@@ -57,6 +57,12 @@ class AccountUpdateRequest(BaseModel):
 class ExportFolderConfigRequest(BaseModel):
     inbox_dir: str | None = Field(default=None, max_length=500)
     create_subfolders: bool = True
+
+
+class GoogleClientCredsRequest(BaseModel):
+    client_id: str = Field(min_length=10, max_length=255)
+    client_secret: str = Field(min_length=8, max_length=255)
+    client_type: Literal["installed", "web"] = "installed"
 
 
 _SAFE_ROUTE_RE = re.compile(r"[^a-z0-9_-]+")
@@ -114,6 +120,56 @@ def _upsert_env_key(env_path: Path, key: str, value: str) -> None:
     env_path.write_text(content, encoding="utf-8")
 
 
+def _resolve_google_secret_path(settings: Settings) -> Path:
+    if settings.youtube_client_secret_path:
+        p = Path(settings.youtube_client_secret_path)
+        return p if p.is_absolute() else (PROJECT_ROOT / p)
+    return SECRETS_DIR / "youtube_client_secret.json"
+
+
+def _inspect_google_secret(secret_path: Path) -> tuple[bool, str, str]:
+    """Return (configured, client_type, masked_client_id) for Google OAuth secret JSON."""
+    if not secret_path.is_file():
+        return False, "", ""
+    try:
+        raw = json.loads(secret_path.read_text(encoding="utf-8"))
+        if "installed" in raw and isinstance(raw["installed"], dict):
+            ctype = "installed"
+            creds = raw["installed"]
+        elif "web" in raw and isinstance(raw["web"], dict):
+            ctype = "web"
+            creds = raw["web"]
+        else:
+            ctype = "installed"
+            creds = raw
+        cid = str(creds.get("client_id") or "").strip()
+        csec = str(creds.get("client_secret") or "").strip()
+        if not cid or not csec:
+            return False, "", ""
+        preview = f"{cid[:10]}••••{cid[-18:]}" if len(cid) > 30 else cid
+        return True, ctype, preview
+    except (OSError, ValueError, TypeError):
+        return False, "", ""
+
+
+def _compute_google_redirect_uri(request: Request, client_type: str) -> str:
+    base = str(request.base_url).rstrip("/")
+    # Google Desktop ("installed") OAuth prefers 127.0.0.1 loopback over localhost
+    if client_type == "installed":
+        base = base.replace("://localhost:", "://127.0.0.1:")
+    return f"{base}/api/oauth/google/callback"
+
+
+def _write_google_client_secret(raw_json: dict[str, Any]) -> Path:
+    SECRETS_DIR.mkdir(parents=True, exist_ok=True)
+    target = SECRETS_DIR / "youtube_client_secret.json"
+    target.write_text(json.dumps(raw_json, indent=2), encoding="utf-8")
+    if os.name != "nt":
+        os.chmod(target, 0o600)
+    _upsert_env_key(PROJECT_ROOT / ".env", "YOUTUBE_CLIENT_SECRET_PATH", "./secrets/youtube_client_secret.json")
+    return target
+
+
 def build_accounts_router(settings_override: Settings | None = None) -> APIRouter:
     """Create FastAPI router for multi-channel YouTube & Facebook account management."""
     router = APIRouter()
@@ -154,24 +210,112 @@ def build_accounts_router(settings_override: Settings | None = None) -> APIRoute
             await engine.dispose()
         return {"items": items, "db_ok": True}
 
+    @router.get("/api/oauth/google/status")
+    async def google_oauth_status(request: Request) -> dict[str, Any]:
+        """Return dynamic Google OAuth readiness, redirect URI, and legacy CLI token presence."""
+        settings = _cfg()
+        secret_path = _resolve_google_secret_path(settings)
+        configured, client_type, client_id_preview = _inspect_google_secret(secret_path)
+
+        token_path = (
+            Path(settings.youtube_token_path)
+            if settings.youtube_token_path
+            else (SECRETS_DIR / "youtube_token.json")
+        )
+        if not token_path.is_absolute():
+            token_path = PROJECT_ROOT / token_path
+
+        return {
+            "configured": configured,
+            "client_type": client_type,
+            "client_id_preview": client_id_preview,
+            "redirect_uri": _compute_google_redirect_uri(request, client_type or "installed"),
+            "has_legacy_token": configured and token_path.is_file(),
+        }
+
+    @router.post("/api/oauth/google/upload-secret")
+    async def google_oauth_upload_secret(
+        file: Annotated[UploadFile, File(...)],
+    ) -> dict[str, Any]:
+        """Upload Google Cloud client_secret_*.json directly from the dashboard (1-click setup)."""
+        raw_bytes = await file.read()
+        if len(raw_bytes) > 256 * 1024:
+            raise HTTPException(status_code=413, detail="Client secret JSON file is too large.")
+        try:
+            parsed = json.loads(raw_bytes.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise HTTPException(status_code=400, detail="Invalid JSON file. Upload Google client_secret_*.json.") from exc
+
+        creds = parsed.get("installed") or parsed.get("web") or parsed
+        if not isinstance(creds, dict) or not creds.get("client_id") or not creds.get("client_secret"):
+            raise HTTPException(
+                status_code=400,
+                detail="JSON is missing client_id or client_secret. Download OAuth Client JSON from Google Cloud.",
+            )
+
+        target = _write_google_client_secret(parsed)
+        settings = _cfg()
+        engine = create_engine(settings.database_url)
+        try:
+            factory = create_session_factory(engine)
+            async with session_scope(factory) as session:
+                session.add(
+                    AuditLog(
+                        event_type="google_oauth_configured",
+                        actor="dashboard",
+                        message="Uploaded Google OAuth client_secret.json via dashboard",
+                    )
+                )
+        except (OSError, SQLAlchemyError):
+            pass
+        finally:
+            await engine.dispose()
+        return {"ok": True, "path": str(target), "client_type": "web" if "web" in parsed else "installed"}
+
+    @router.post("/api/oauth/google/save-creds")
+    async def google_oauth_save_creds(body: GoogleClientCredsRequest) -> dict[str, Any]:
+        """Save pasted Google OAuth Client ID + Client Secret directly from the dashboard."""
+        payload = {
+            body.client_type: {
+                "client_id": body.client_id.strip(),
+                "client_secret": body.client_secret.strip(),
+                "auth_uri": GOOGLE_AUTH_URL,
+                "token_uri": "https://oauth2.googleapis.com/token",
+                "redirect_uris": ["http://127.0.0.1"],
+            }
+        }
+        target = _write_google_client_secret(payload)
+        settings = _cfg()
+        engine = create_engine(settings.database_url)
+        try:
+            factory = create_session_factory(engine)
+            async with session_scope(factory) as session:
+                session.add(
+                    AuditLog(
+                        event_type="google_oauth_configured",
+                        actor="dashboard",
+                        message=f"Saved Google OAuth ({body.client_type}) credentials via dashboard",
+                    )
+                )
+        except (OSError, SQLAlchemyError):
+            pass
+        finally:
+            await engine.dispose()
+        return {"ok": True, "path": str(target), "client_type": body.client_type}
+
     @router.get("/api/oauth/google/start")
     async def google_oauth_start(request: Request) -> RedirectResponse:
         """Start 1-click Sign in with Google OAuth (multi-channel, offline refresh token)."""
         settings = _cfg()
-        secret_path = Path(
-            settings.youtube_client_secret_path or str(SECRETS_DIR / "youtube_client_secret.json")
-        )
-        if not secret_path.is_file():
-            raise HTTPException(
-                status_code=400,
-                detail="Missing secrets/youtube_client_secret.json. Configure Google OAuth first.",
-            )
+        secret_path = _resolve_google_secret_path(settings)
+        configured, client_type, _ = _inspect_google_secret(secret_path)
+        if not configured:
+            return RedirectResponse(url="/?oauth_error=missing_secret#accounts", status_code=302)
 
         client_id, _ = load_google_client_creds(secret_path)
         state = secrets.token_urlsafe(24)
         verifier, challenge = make_pkce_pair()
-        base = str(request.base_url).rstrip("/")
-        redirect_uri = f"{base}/api/oauth/google/callback"
+        redirect_uri = _compute_google_redirect_uri(request, client_type)
         _PENDING_OAUTH[state] = {"verifier": verifier, "redirect_uri": redirect_uri}
 
         query = urllib.parse.urlencode(
@@ -194,16 +338,34 @@ def build_accounts_router(settings_override: Settings | None = None) -> APIRoute
         code: str = "",
         state: str = "",
         error: str = "",
+        error_description: str = "",
     ) -> RedirectResponse:
         """Handle Google OAuth callback, persist offline refresh token & YouTube channels."""
+        settings = _cfg()
         if error or not code or state not in _PENDING_OAUTH:
-            return RedirectResponse(url="/?oauth_error=google_denied#accounts", status_code=302)
+            reason = error or ("expired_session" if state not in _PENDING_OAUTH else "google_denied")
+            engine = create_engine(settings.database_url)
+            try:
+                factory = create_session_factory(engine)
+                async with session_scope(factory) as session:
+                    session.add(
+                        AuditLog(
+                            event_type="google_oauth_failed",
+                            severity="ERROR",
+                            actor="dashboard",
+                            message=f"Google OAuth callback error: {reason} {error_description}".strip(),
+                        )
+                    )
+            except (OSError, SQLAlchemyError):
+                pass
+            finally:
+                await engine.dispose()
+            return RedirectResponse(
+                url=f"/?oauth_error={urllib.parse.quote(reason)}#accounts", status_code=302
+            )
 
         pending = _PENDING_OAUTH.pop(state)
-        settings = _cfg()
-        secret_path = Path(
-            settings.youtube_client_secret_path or str(SECRETS_DIR / "youtube_client_secret.json")
-        )
+        secret_path = _resolve_google_secret_path(settings)
         try:
             token_data, channels, email = await exchange_google_code(
                 client_secret_path=secret_path,
@@ -211,7 +373,23 @@ def build_accounts_router(settings_override: Settings | None = None) -> APIRoute
                 code_verifier=pending["verifier"],
                 redirect_uri=pending["redirect_uri"],
             )
-        except (httpx.HTTPError, KeyError, ValueError):
+        except (httpx.HTTPError, KeyError, ValueError) as exc:
+            engine = create_engine(settings.database_url)
+            try:
+                factory = create_session_factory(engine)
+                async with session_scope(factory) as session:
+                    session.add(
+                        AuditLog(
+                            event_type="google_oauth_failed",
+                            severity="ERROR",
+                            actor="dashboard",
+                            message=f"Google OAuth token exchange failed: {exc}",
+                        )
+                    )
+            except (OSError, SQLAlchemyError):
+                pass
+            finally:
+                await engine.dispose()
             return RedirectResponse(url="/?oauth_error=exchange_failed#accounts", status_code=302)
 
         if not channels:

@@ -7,6 +7,8 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
+from publisher.config import Settings
+from publisher.dashboard.accounts_routes import _inspect_google_secret
 from publisher.dashboard.app import STATIC_INDEX, BulkJobsRequest
 from publisher.win_compat import fast_move_file, win_long_path
 
@@ -87,5 +89,36 @@ def test_live_queue_ui_has_refresh_chips_bulk_and_csv_controls() -> None:
         "btn-bulk-boost",
         "btn-bulk-delete",
         "queue-updated-at",
+        "yt-oauth-status-pill",
+        "yt-oauth-setup-box",
+        "btn-upload-yt-secret",
+        "btn-save-yt-creds",
+        "auth-setup-banner",
+        "help-cli-box",
     ):
         assert elem_id in html
+    # Zero personal/static strings hardcoded in public dashboard UI
+    lower_html = html.lower()
+    assert "mm tee" not in lower_html
+    assert "mm_tee" not in lower_html
+    assert "/home/kawsar" not in lower_html
+
+
+def test_google_oauth_secret_inspector_and_first_run_auth_default(tmp_path: Path) -> None:
+    # Fresh install defaults to auth enabled (First-Run Register Admin -> Login)
+    fresh = Settings(_env_file=None)
+    assert fresh.dashboard_auth_enabled is True
+
+    missing = tmp_path / "missing.json"
+    assert _inspect_google_secret(missing) == (False, "", "")
+
+    secret_file = tmp_path / "client_secret.json"
+    secret_file.write_text(
+        '{"installed":{"client_id":"1234567890-abcdef1234567890.apps.googleusercontent.com",'
+        '"client_secret":"GOCSPX-test-secret"}}',
+        encoding="utf-8",
+    )
+    configured, ctype, preview = _inspect_google_secret(secret_file)
+    assert configured is True
+    assert ctype == "installed"
+    assert "••••" in preview

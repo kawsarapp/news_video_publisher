@@ -81,7 +81,7 @@ class Settings(BaseSettings):
     enable_compliance_approval: bool = True
     drip_interval_minutes: int = Field(default=0, ge=0, le=240)
     youtube_first_comment_template: str = ""
-    dashboard_auth_enabled: bool = False
+    dashboard_auth_enabled: bool = True
     dashboard_session_secret: str = "change-me-in-production"
 
     def ensure_directories(self) -> None:

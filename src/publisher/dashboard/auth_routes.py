@@ -6,13 +6,16 @@ import hashlib
 import hmac
 import secrets
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
+from sqlalchemy.exc import SQLAlchemyError
 
 from publisher.config import Settings, get_settings
+from publisher.dashboard.accounts_routes import _upsert_env_key
 from publisher.db.models import AuditLog, DashboardUser
 from publisher.db.session import create_engine, create_session_factory, session_scope
 from publisher.notifications.telegram import send_telegram_alert
@@ -25,6 +28,8 @@ from publisher.security.rbac import (
 )
 
 SESSION_COOKIE = "nvp_session"
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
+_DEFAULT_SECRET = "change-me-in-production"
 
 
 class RegisterRequest(BaseModel):
@@ -52,6 +57,20 @@ def _hash_reset_code(code: str) -> str:
     return hashlib.sha256(code.strip().encode("utf-8")).hexdigest()
 
 
+def _resolve_session_secret(settings: Settings, *, auto_persist: bool = False) -> str:
+    """Ensure every installed PC gets its own unique cryptographic signing secret."""
+    secret = settings.dashboard_session_secret
+    if secret and secret != _DEFAULT_SECRET:
+        return secret
+    if auto_persist:
+        new_secret = secrets.token_hex(32)
+        env_path = PROJECT_ROOT / ".env"
+        if env_path.is_file():
+            _upsert_env_key(env_path, "DASHBOARD_SESSION_SECRET", new_secret)
+        return new_secret
+    return secret or _DEFAULT_SECRET
+
+
 def build_auth_router(settings_override: Settings | None = None) -> APIRouter:
     """Create FastAPI router for Register, Login, Forgot/Reset Password & signed sessions."""
     router = APIRouter()
@@ -62,20 +81,41 @@ def build_auth_router(settings_override: Settings | None = None) -> APIRouter:
     @router.get("/api/auth/me")
     async def auth_me(request: Request) -> dict[str, Any]:
         settings = _cfg()
+        user_count = 0
+        db_ok = True
+        engine = create_engine(settings.database_url)
+        try:
+            factory = create_session_factory(engine)
+            async with session_scope(factory) as session:
+                user_count = int(
+                    (await session.execute(select(func.count(DashboardUser.id)))).scalar_one()
+                )
+        except (OSError, SQLAlchemyError):
+            db_ok = False
+        finally:
+            await engine.dispose()
+
+        needs_setup = db_ok and user_count == 0
         if not settings.dashboard_auth_enabled:
             return {
                 "auth_enabled": False,
                 "authenticated": True,
+                "needs_setup": needs_setup,
+                "user_count": user_count,
+                "db_ok": db_ok,
                 "username": "local_admin",
                 "role": UserRole.ADMIN.value,
             }
 
         token = request.cookies.get(SESSION_COOKIE, "")
-        parsed = verify_session_token(token, settings.dashboard_session_secret)
+        parsed = verify_session_token(token, _resolve_session_secret(settings))
         if parsed is None:
             return {
                 "auth_enabled": True,
                 "authenticated": False,
+                "needs_setup": needs_setup,
+                "user_count": user_count,
+                "db_ok": db_ok,
                 "username": "",
                 "role": "",
             }
@@ -83,6 +123,9 @@ def build_auth_router(settings_override: Settings | None = None) -> APIRouter:
         return {
             "auth_enabled": True,
             "authenticated": True,
+            "needs_setup": needs_setup,
+            "user_count": user_count,
+            "db_ok": db_ok,
             "username": username,
             "role": role.value,
         }
@@ -129,7 +172,8 @@ def build_auth_router(settings_override: Settings | None = None) -> APIRouter:
         finally:
             await engine.dispose()
 
-        token = sign_session_token(clean_user, assigned_role, settings.dashboard_session_secret)
+        signing_secret = _resolve_session_secret(settings, auto_persist=True)
+        token = sign_session_token(clean_user, assigned_role, signing_secret)
         response.set_cookie(
             key=SESSION_COOKIE,
             value=token,
@@ -137,12 +181,18 @@ def build_auth_router(settings_override: Settings | None = None) -> APIRouter:
             samesite="lax",
             max_age=86400 * 7,
         )
-        return {"ok": True, "username": clean_user, "role": assigned_role.value}
+        return {
+            "ok": True,
+            "username": clean_user,
+            "role": assigned_role.value,
+            "first_admin": total_users == 0,
+        }
 
     @router.post("/api/auth/login")
     async def auth_login(body: LoginRequest, response: Response) -> dict[str, Any]:
         settings = _cfg()
         clean_user = body.username.strip()
+        signing_secret = _resolve_session_secret(settings)
         engine = create_engine(settings.database_url)
         try:
             factory = create_session_factory(engine)
@@ -167,7 +217,7 @@ def build_auth_router(settings_override: Settings | None = None) -> APIRouter:
                     raise HTTPException(status_code=401, detail="Invalid username or password")
 
                 role = UserRole(user.role)
-                token = sign_session_token(user.username, role, settings.dashboard_session_secret)
+                token = sign_session_token(user.username, role, signing_secret)
                 session.add(
                     AuditLog(
                         event_type="dashboard_login",

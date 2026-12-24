@@ -441,16 +441,51 @@
         <section class="card">
           <div class="section-head">
             <h2>Google / YouTube Multi-Channel Login</h2>
-            <span class="pill ok">Offline Token (Never Re-Login)</span>
+            <span id="yt-oauth-status-pill" class="pill warn">Checking OAuth...</span>
           </div>
           <p class="muted" style="font-size:0.83rem; margin-top:0;">
-            Sign in with any Gmail account to permanently connect one or more YouTube channels. Refresh tokens are saved securely on disk (<span class="mono">chmod 600</span>).
+            একবার Google OAuth JSON বা Client ID/Secret সেভ করলে এরপর যেকোনো Gmail দিয়ে ১ ক্লিকে যত খুশি YouTube চ্যানেল কানেক্ট করা যাবে (বারবার লগইন চাইবে না)।
           </p>
-          <div style="display:flex; gap:10px; flex-wrap:wrap;">
-            <a href="/api/oauth/google/start" style="text-decoration:none;">
-              <button type="button" class="primary">+ Sign in with Google (Add Channel)</button>
-            </a>
-            <button type="button" id="btn-import-yt">Import Existing MM Tee Token</button>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+            <button type="button" id="btn-google-signin" class="primary">+ Sign in with Google (Add Channel)</button>
+            <button type="button" id="btn-toggle-yt-setup" class="sm">⚙ Setup / Update Google OAuth</button>
+            <button type="button" id="btn-import-yt" class="sm" style="display:none;">Import Local CLI Token</button>
+          </div>
+
+          <div id="yt-oauth-setup-box" style="display:none; border-top:1px solid var(--border); padding-top:10px; margin-top:8px;">
+            <div style="margin-bottom:10px;">
+              <label class="kpi-label" for="yt-secret-file">Option 1 (সবচেয়ে সহজ): Upload Google client_secret_*.json</label>
+              <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                <input id="yt-secret-file" type="file" accept=".json" style="flex:1; min-width:190px;" />
+                <button type="button" id="btn-upload-yt-secret" class="success inline-ctrl">Upload JSON</button>
+              </div>
+              <div class="muted" style="font-size:0.75rem; margin-top:4px;">
+                আগের পিসিতে তৈরি করা <span class="mono">youtube_client_secret.json</span> ফাইলটি এখানে আপলোড করলেও সাথে সাথে চালু হয়ে যাবে!
+              </div>
+            </div>
+
+            <div style="border-top:1px solid var(--border); padding-top:10px; margin-bottom:10px;">
+              <label class="kpi-label">Option 2: Paste Google OAuth Client ID &amp; Client Secret</label>
+              <div class="form-grid">
+                <input id="yt-client-id" type="text" placeholder="xxxxx.apps.googleusercontent.com" autocomplete="off" />
+                <input id="yt-client-secret" type="password" placeholder="GOCSPX-..." autocomplete="off" />
+              </div>
+              <div style="display:flex; gap:8px; margin-top:8px; flex-wrap:wrap; align-items:center;">
+                <select id="yt-client-type" class="inline-ctrl">
+                  <option value="installed" selected>Desktop App (Recommended — No URI needed)</option>
+                  <option value="web">Web Application</option>
+                </select>
+                <button type="button" id="btn-save-yt-creds" class="primary inline-ctrl">Save Google OAuth</button>
+              </div>
+            </div>
+
+            <div style="border-top:1px solid var(--border); padding-top:8px;">
+              <label class="kpi-label">Redirect / Callback URI (only needed for Web App type)</label>
+              <div style="display:flex; gap:6px; align-items:center;">
+                <input id="yt-redirect-uri" type="text" class="mono" readonly value="" />
+                <button type="button" id="btn-copy-yt-redirect" class="sm">Copy</button>
+              </div>
+            </div>
           </div>
         </section>
 
@@ -486,7 +521,7 @@
           <button type="button" id="btn-refresh-accts" class="sm">Refresh</button>
         </div>
         <p class="muted" style="font-size:0.8rem; margin-top:0;">
-          Tip: একই <strong>Route Folder</strong> নাম (যেমন <span class="mono">mm_tee</span> বা <span class="mono">sports</span>) একটি YouTube চ্যানেল ও একটি Facebook পেজে দিলে ওই ফোল্ডারে ভিডিও এক্সপোর্ট করলেই একসাথে দুটোতেই আপলোড হবে। আর <span class="mono">all</span> রাখলে সব ভিডিও পাবে।
+          Tip: একই <strong>Route Folder</strong> নাম (যেমন <span class="mono">news_main</span> বা <span class="mono">sports</span>) একটি YouTube চ্যানেল ও একটি Facebook পেজে দিলে ওই ফোল্ডারে ভিডিও এক্সপোর্ট করলেই একসাথে দুটোতেই আপলোড হবে। আর <span class="mono">all</span> রাখলে সব ভিডিও পাবে।
         </p>
         <div style="overflow-x:auto;">
           <table>
@@ -512,8 +547,8 @@
           <h2>Editor Export Folder Connection (Premiere Pro / CapCut / DaVinci)</h2>
           <span class="pill ok">Auto-Watch Every 3s</span>
         </div>
-        <p class="muted" style="font-size:0.82rem; margin-top:0;">
-          আপনার পিসির যেকোনো এক্সপোর্ট ফোল্ডার পাথ এখানে দিন (যেমন Windows-এ <span class="mono">D:\NewsExports</span> বা Windows Explorer-এর <span class="mono">"Copy as path"</span>, অথবা Linux-এ <span class="mono">/home/kawsar/NewsExports</span>)। এডিটর শুধু তার চ্যানেলের ফোল্ডারে ভিডিও এক্সপোর্ট করলেই অটোমেটিক সঠিক চ্যানেল ও পেজে আপলোড হয়ে যাবে!
+        <p id="export-folder-hint" class="muted" style="font-size:0.82rem; margin-top:0;">
+          আপনার পিসির যেকোনো এক্সপোর্ট ফোল্ডার পাথ এখানে দিন (যেমন Windows-এ D:\NewsExports বা Windows Explorer-এর "Copy as path", অথবা Linux/macOS-এ ~/NewsExports)। এডিটর শুধু তার চ্যানেলের ফোল্ডারে ভিডিও এক্সপোর্ট করলেই অটোমেটিক সঠিক চ্যানেল ও পেজে আপলোড হয়ে যাবে!
         </p>
         <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px;">
           <input id="export-root-input" type="text" style="flex:1; min-width:260px;" placeholder="e.g. D:\NewsExports or ./data/inbox" />
@@ -970,14 +1005,11 @@
               <strong>টিম রোল (RBAC):</strong> <span class="mono">editor</span> শুধু আপলোড ও SEO Lab দেখবে; <span class="mono">chief</span> অ্যানালিটিক্স ও অ্যাপ্রুভাল পাবে; <span class="mono">admin</span> সব API কী ও Kill Switch কন্ট্রোল করবে।
             </div>
             <div class="log-item">
-              <strong>দরকারি টার্মিনাল কমান্ড:</strong>
-              <div class="mono" style="margin-top:6px; line-height:1.7;">
-                .venv/bin/nvp status &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;# সিস্টেম স্ট্যাটাস<br/>
-                .venv/bin/nvp check-youtube &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;# YouTube চ্যানেল চেক<br/>
-                .venv/bin/nvp check-r2 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;# Cloudflare R2 চেক<br/>
-                .venv/bin/nvp cleanup --hours 24 # পুরোনো Completed ফাইল ক্লিন<br/>
-                .venv/bin/nvp create-user bob --role editor # নতুন ইউজার তৈরি
-              </div>
+              <strong>দরকারি টার্মিনাল কমান্ড (OS-Aware):</strong>
+              <pre id="help-cli-box" class="json-box" style="margin-top:6px;">nvp status              # সিস্টেম স্ট্যাটাস
+nvp check-youtube       # YouTube চ্যানেল চেক
+nvp check-r2            # Cloudflare R2 চেক
+nvp cleanup --hours 24  # পুরোনো Completed ফাইল ক্লিন</pre>
             </div>
           </div>
         </section>
@@ -1066,13 +1098,14 @@
     </div>
   </div>
 
-  <!-- FULL AUTH MODAL: SIGN IN / REGISTER / FORGOT PASSWORD -->
+  <!-- FULL AUTH MODAL: FIRST-RUN REGISTER -> SIGN IN / FORGOT PASSWORD -->
   <div id="login-modal" class="modal-backdrop">
-    <div class="modal" style="max-width:440px;">
+    <div class="modal" style="max-width:460px;">
       <div class="section-head">
-        <h2>Newsroom Account &amp; RBAC</h2>
+        <h2 id="auth-modal-title">Newsroom Account &amp; RBAC</h2>
         <button type="button" id="auth-modal-close" class="sm">Exit</button>
       </div>
+      <div id="auth-setup-banner" class="log-item" style="display:none; margin-bottom:10px; border-left:3px solid var(--blue);"></div>
       <div style="display:flex; gap:6px; margin-bottom:12px;">
         <button type="button" class="sm primary auth-tab" data-auth="auth-login">Sign In</button>
         <button type="button" class="sm auth-tab" data-auth="auth-register">Register</button>
@@ -1300,7 +1333,7 @@
         btn.classList.add("active");
         document.getElementById(btn.dataset.tab).classList.add("active");
         if (btn.dataset.tab === "tab-api") loadMaskedConfig();
-        if (btn.dataset.tab === "tab-accounts") { refreshAccounts(); refreshExportFolders(); }
+        if (btn.dataset.tab === "tab-accounts") { refreshAccounts(); refreshExportFolders(); refreshGoogleOAuthStatus(); }
         if (btn.dataset.tab === "tab-thumb") refreshThumbStudio();
         if (btn.dataset.tab === "tab-help") refreshPrereqs();
       };
@@ -1309,8 +1342,24 @@
     if (window.location.hash === "#accounts") {
       document.querySelector('[data-tab="tab-accounts"]').click();
       const params = new URLSearchParams(window.location.search);
-      if (params.get("oauth_ok")) showToast("Google / YouTube channel connected permanently!");
-      if (params.get("oauth_error")) showToast("Google OAuth error: " + params.get("oauth_error"));
+      if (params.get("oauth_ok")) {
+        showToast("Google / YouTube channel connected permanently!", "success", 5000);
+      }
+      const oauthErr = params.get("oauth_error");
+      if (oauthErr) {
+        const errMap = {
+          missing_secret: "Google OAuth setup needed first — upload client_secret.json or paste Client ID/Secret below.",
+          access_denied: "Google denied login — add your Gmail under 'Test Users' in Google Cloud OAuth Consent Screen.",
+          redirect_uri_mismatch: "Redirect URI mismatch — use Desktop App type OR add the Callback URI shown below in Google Cloud.",
+          exchange_failed: "Google token exchange failed — check Client Secret & Redirect URI (details in Audit Log).",
+        };
+        showToast(errMap[oauthErr] || ("Google OAuth error: " + oauthErr), "error", 7000);
+        const setupBox = document.getElementById("yt-oauth-setup-box");
+        if (setupBox) setupBox.style.display = "block";
+      }
+      if (params.get("oauth_ok") || oauthErr) {
+        window.history.replaceState({}, "", "/#accounts");
+      }
     }
 
     function openJobModal(job) {
@@ -1689,8 +1738,8 @@
       const bannerText = document.getElementById("offline-banner-text");
       if (!d.db_ok || d.redis_state === "UNREACHABLE") {
         bannerText.textContent = !d.db_ok
-          ? "PostgreSQL database is offline — start DDEV / Docker (`ddev start`) and click Health Check."
-          : "Redis queue is unreachable — start DDEV / Docker and click Health Check.";
+          ? "PostgreSQL database is offline — click Auto-Fix & Reconnect or Health Check."
+          : "Redis queue is unreachable — click Auto-Fix & Reconnect or Health Check.";
         banner.classList.add("open");
       } else {
         banner.classList.remove("open");
@@ -2121,7 +2170,7 @@
         const td = document.createElement("td");
         td.colSpan = 6;
         td.className = "muted";
-        td.textContent = "No channels saved yet. Click 'Sign in with Google' or 'Import Existing MM Tee Token' above.";
+        td.textContent = "No channels saved yet. Configure Google OAuth & click '+ Sign in with Google' or connect a Facebook Page above.";
         tr.appendChild(td);
         tbody.appendChild(tr);
         return;
@@ -2298,13 +2347,104 @@
       });
     };
 
-    document.getElementById("btn-refresh-accts").onclick = refreshAccounts;
-    document.getElementById("btn-import-yt").onclick = async () => {
-      const res = await fetch("/api/accounts/import-existing-youtube", { method: "POST" });
-      const d = await res.json();
-      showToast(res.ok ? "Imported YouTube channel: " + d.channel : "Error: " + (d.detail || "failed"));
-      refreshAccounts();
+    let googleOauthConfigured = false;
+
+    async function refreshGoogleOAuthStatus() {
+      const res = await fetch("/api/oauth/google/status");
+      if (!res.ok) return;
+      const st = await res.json();
+      googleOauthConfigured = Boolean(st.configured);
+
+      const pill = document.getElementById("yt-oauth-status-pill");
+      const setupBox = document.getElementById("yt-oauth-setup-box");
+      const importBtn = document.getElementById("btn-import-yt");
+      const redirectInp = document.getElementById("yt-redirect-uri");
+
+      if (redirectInp) redirectInp.value = st.redirect_uri || "";
+      if (importBtn) importBtn.style.display = st.has_legacy_token ? "inline-block" : "none";
+
+      if (st.configured) {
+        pill.textContent = "OAuth Ready ✓ (" + (st.client_type === "web" ? "Web" : "Desktop") + ")";
+        pill.className = "pill ok";
+      } else {
+        pill.textContent = "1-Time Setup Needed";
+        pill.className = "pill warn";
+        if (setupBox) setupBox.style.display = "block";
+      }
+    }
+
+    document.getElementById("btn-toggle-yt-setup").onclick = () => {
+      const box = document.getElementById("yt-oauth-setup-box");
+      box.style.display = box.style.display === "none" ? "block" : "none";
     };
+
+    document.getElementById("btn-google-signin").onclick = () => {
+      if (!googleOauthConfigured) {
+        document.getElementById("yt-oauth-setup-box").style.display = "block";
+        showToast("প্রথমে নিচে Google client_secret.json আপলোড করুন অথবা Client ID/Secret সেভ করুন।", "warn", 5500);
+        return;
+      }
+      window.location.href = "/api/oauth/google/start";
+    };
+
+    document.getElementById("btn-upload-yt-secret").onclick = () => {
+      const fi = document.getElementById("yt-secret-file");
+      if (!fi.files.length) { showToast("Select a Google client_secret_*.json file first.", "warn"); return; }
+      runButtonAction(document.getElementById("btn-upload-yt-secret"), "Uploading JSON...", async () => {
+        const fd = new FormData();
+        fd.append("file", fi.files[0]);
+        const res = await fetch("/api/oauth/google/upload-secret", { method: "POST", body: fd });
+        const d = await res.json();
+        if (!res.ok) throw new Error(d.detail || "Upload failed");
+        fi.value = "";
+        document.getElementById("yt-oauth-setup-box").style.display = "none";
+        showToast("Google OAuth JSON saved! Now click '+ Sign in with Google'.", "success", 5000);
+        await refreshGoogleOAuthStatus();
+        refreshOverview();
+      });
+    };
+
+    document.getElementById("btn-save-yt-creds").onclick = () => {
+      const cid = document.getElementById("yt-client-id").value.trim();
+      const csec = document.getElementById("yt-client-secret").value.trim();
+      const ctype = document.getElementById("yt-client-type").value;
+      if (!cid || !csec) { showToast("Paste both Google Client ID and Client Secret.", "warn"); return; }
+      runButtonAction(document.getElementById("btn-save-yt-creds"), "Saving OAuth...", async () => {
+        const res = await fetch("/api/oauth/google/save-creds", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ client_id: cid, client_secret: csec, client_type: ctype }),
+        });
+        const d = await res.json();
+        if (!res.ok) throw new Error(d.detail || "Save failed");
+        document.getElementById("yt-client-secret").value = "";
+        document.getElementById("yt-oauth-setup-box").style.display = "none";
+        showToast("Google OAuth saved! Now click '+ Sign in with Google'.", "success", 5000);
+        await refreshGoogleOAuthStatus();
+        refreshOverview();
+      });
+    };
+
+    document.getElementById("btn-copy-yt-redirect").onclick = async () => {
+      const val = document.getElementById("yt-redirect-uri").value;
+      if (!val) return;
+      try {
+        await navigator.clipboard.writeText(val);
+        showToast("Copied Redirect URI: " + val, "success", 2500);
+      } catch (_) {
+        showToast("URI: " + val, "info", 3000);
+      }
+    };
+
+    document.getElementById("btn-refresh-accts").onclick = () => { refreshAccounts(); refreshGoogleOAuthStatus(); };
+    document.getElementById("btn-import-yt").onclick = () =>
+      runButtonAction(document.getElementById("btn-import-yt"), "Importing...", async () => {
+        const res = await fetch("/api/accounts/import-existing-youtube", { method: "POST" });
+        const d = await res.json();
+        if (!res.ok) throw new Error(d.detail || "Import failed");
+        showToast("Imported YouTube channel: " + d.channel, "success");
+        refreshAccounts();
+      });
     document.getElementById("btn-fb-discover").onclick = async () => {
       const tok = document.getElementById("fb-discover-token").value.trim();
       if (!tok) { showToast("Paste a Facebook User Access Token first."); return; }
@@ -2345,7 +2485,7 @@
 
     async function refreshAll() {
       try {
-        await Promise.all([refreshOverview(), refreshJobs(), refreshAnalytics(), refreshLogs(), refreshOps(), refreshAccounts(), refreshExportFolders()]);
+        await Promise.all([refreshOverview(), refreshJobs(), refreshAnalytics(), refreshLogs(), refreshOps(), refreshAccounts(), refreshExportFolders(), refreshGoogleOAuthStatus()]);
         if (!configLoaded) loadMaskedConfig();
       } catch (e) {
         console.error(e);
@@ -2499,6 +2639,8 @@
       out.textContent = JSON.stringify(data, null, 2);
     };
 
+    let authRequiredNow = false;
+
     async function checkAuthSession() {
       const res = await fetch("/api/auth/me");
       if (!res.ok) return;
@@ -2506,12 +2648,43 @@
       const pill = document.getElementById("user-role-pill");
       const logoutBtn = document.getElementById("btn-logout");
       const loginModal = document.getElementById("login-modal");
+      const closeBtn = document.getElementById("auth-modal-close");
+      const setupBanner = document.getElementById("auth-setup-banner");
+      const modalTitle = document.getElementById("auth-modal-title");
+      const regBtn = document.getElementById("btn-reg-submit");
 
-      if (a.auth_enabled && !a.authenticated) {
+      authRequiredNow = Boolean(a.auth_enabled && !a.authenticated && a.db_ok !== false);
+
+      if (authRequiredNow) {
         loginModal.classList.add("open");
+        if (closeBtn) closeBtn.style.display = "none";
+        if (a.needs_setup) {
+          if (modalTitle) modalTitle.textContent = "First-Time Setup — Create Admin Account";
+          if (setupBanner) {
+            setupBanner.style.display = "block";
+            setupBanner.textContent =
+              "স্বাগতম! প্রথমবার ইনস্টলের পর আগে আপনার Admin অ্যাকাউন্ট Register করুন। পরের বার থেকে সরাসরি Sign In করতে পারবেন।";
+          }
+          if (regBtn) regBtn.textContent = "Create Admin Account";
+          switchAuthPane("auth-register");
+        } else {
+          if (modalTitle) modalTitle.textContent = "Sign In — News Video Publisher";
+          if (setupBanner) {
+            setupBanner.style.display = "block";
+            setupBanner.textContent = "চালিয়ে যেতে আপনার Newsroom অ্যাকাউন্ট দিয়ে Sign In করুন।";
+          }
+          if (regBtn) regBtn.textContent = "Create Account";
+          switchAuthPane("auth-login");
+        }
         return;
       }
+
       loginModal.classList.remove("open");
+      if (closeBtn) closeBtn.style.display = "inline-block";
+      if (modalTitle) modalTitle.textContent = "Newsroom Account & RBAC";
+      if (setupBanner) setupBanner.style.display = "none";
+      if (regBtn) regBtn.textContent = "Create Account";
+
       pill.textContent = (a.username || "local") + " (" + (a.role || "admin") + ")";
       logoutBtn.style.display = a.auth_enabled ? "inline-block" : "none";
 
@@ -2711,6 +2884,7 @@
       switchAuthPane("auth-login");
     };
     document.getElementById("auth-modal-close").onclick = () => {
+      if (authRequiredNow) return;
       document.getElementById("login-modal").classList.remove("open");
       showToast("Closed account dialog.", "warn", 2000);
     };
@@ -2816,10 +2990,25 @@
       for (const [tool, ok] of Object.entries(d.tools || {})) {
         box.appendChild(makePill(tool.toUpperCase() + ": " + (ok ? "Installed ✓" : "Missing"), ok ? "ok" : "err"));
       }
+      const cliBox = document.getElementById("help-cli-box");
+      if (cliBox) {
+        const prefix = d.os === "Windows" ? ".\\.venv\\Scripts\\nvp.exe" : ".venv/bin/nvp";
+        cliBox.textContent =
+          prefix + " status                 # সিস্টেম স্ট্যাটাস\n" +
+          prefix + " check-youtube          # YouTube চ্যানেল চেক\n" +
+          prefix + " check-r2               # Cloudflare R2 চেক\n" +
+          prefix + " cleanup --hours 24     # পুরোনো Completed ফাইল ক্লিন\n" +
+          prefix + " create-user bob --role editor  # নতুন ইউজার তৈরি";
+      }
+      const expInp = document.getElementById("export-root-input");
+      if (expInp) {
+        expInp.placeholder = d.os === "Windows" ? "e.g. D:\\NewsExports" : "e.g. ~/NewsExports or ./data/inbox";
+      }
     }
     document.getElementById("btn-check-prereqs").onclick = refreshPrereqs;
 
     checkAuthSession();
+    refreshPrereqs();
     refreshAll();
     configureAutoRefresh(3000);
   </script>
