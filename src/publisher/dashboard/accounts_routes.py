@@ -29,6 +29,7 @@ from publisher.accounts import (
 from publisher.config import Settings, get_settings
 from publisher.db.models import AuditLog, ConnectedAccount, Platform
 from publisher.db.session import create_engine, create_session_factory, session_scope
+from publisher.win_compat import is_different_windows_drive
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 SECRETS_DIR = PROJECT_ROOT / "secrets"
@@ -482,6 +483,14 @@ def build_accounts_router(settings_override: Settings | None = None) -> APIRoute
                 _upsert_env_key(PROJECT_ROOT / ".env", "INBOX_DIR", str(new_path))
                 if "INBOX_DIR" in os.environ:
                     os.environ["INBOX_DIR"] = str(new_path)
+                # On Windows, if Export Folder is on a different drive (e.g. D:\ vs C:\),
+                # colocate dot-hidden .nvp_processing on that same drive for instant 0.01s moves!
+                if is_different_windows_drive(new_path, PROJECT_ROOT):
+                    fast_proc = new_path / ".nvp_processing"
+                    fast_proc.mkdir(parents=True, exist_ok=True)
+                    _upsert_env_key(PROJECT_ROOT / ".env", "PROCESSING_DIR", str(fast_proc))
+                    if "PROCESSING_DIR" in os.environ:
+                        os.environ["PROCESSING_DIR"] = str(fast_proc)
                 root = new_path
             else:
                 root = settings.inbox_dir

@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import re
-import shutil
-import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -22,6 +20,7 @@ from publisher.db.models import AuditLog, JobStatus, VideoJob
 from publisher.db.session import create_engine, create_session_factory, session_scope
 from publisher.security.sanitizer import sanitize_editor_text
 from publisher.watcher.inbox import HIGH_PRIORITY_PREFIXES, ExportBundle, discover_ready_bundles
+from publisher.win_compat import fast_move_file
 
 logger = structlog.get_logger(__name__)
 
@@ -39,37 +38,22 @@ def extract_title_from_filename(stem: str) -> str:
     return sanitize_editor_text(cleaned)
 
 
-def _safe_move_file(src: Path, dst: Path, *, retries: int = 5, delay_seconds: float = 0.6) -> None:
-    """Move a file with Windows [WinError 32] file-lock retry protection."""
-    last_exc: OSError | None = None
-    for attempt in range(retries):
-        try:
-            shutil.move(str(src), str(dst))
-            return
-        except PermissionError as exc:
-            last_exc = exc
-            if attempt < retries - 1:
-                time.sleep(delay_seconds)
-    if last_exc is not None:
-        raise last_exc
-
-
 def _move_bundle_to_processing(bundle: ExportBundle, processing_dir: Path) -> tuple[Path, Path | None, Path | None]:
     """Move validated bundle files out of inbox so they are never double-scanned."""
     processing_dir.mkdir(parents=True, exist_ok=True)
 
     video_dst = processing_dir / bundle.video.path.name
-    _safe_move_file(bundle.video.path, video_dst)
+    fast_move_file(bundle.video.path, video_dst)
 
     meta_dst: Path | None = None
     if bundle.metadata_file is not None and bundle.metadata_file.path.exists():
         meta_dst = processing_dir / bundle.metadata_file.path.name
-        _safe_move_file(bundle.metadata_file.path, meta_dst)
+        fast_move_file(bundle.metadata_file.path, meta_dst)
 
     thumb_dst: Path | None = None
     if bundle.thumbnail_file is not None and bundle.thumbnail_file.path.exists():
         thumb_dst = processing_dir / bundle.thumbnail_file.path.name
-        _safe_move_file(bundle.thumbnail_file.path, thumb_dst)
+        fast_move_file(bundle.thumbnail_file.path, thumb_dst)
 
     return video_dst, meta_dst, thumb_dst
 

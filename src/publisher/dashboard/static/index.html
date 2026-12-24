@@ -219,6 +219,30 @@
       color: #fecaca; font-size: 0.85rem; justify-content: space-between; align-items: center; gap: 10px;
     }
     .alert-banner.open { display: flex; }
+    .queue-toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+    .queue-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+    .chip-btn {
+      padding: 4px 10px; font-size: 0.74rem; border-radius: 999px;
+      background: var(--panel-2); border: 1px solid var(--border); color: var(--muted);
+      cursor: pointer; font-weight: 500;
+    }
+    .chip-btn.active {
+      background: rgba(59,130,246,.2); border-color: var(--blue); color: #bfdbfe;
+    }
+    .bulk-bar {
+      display: none; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;
+      padding: 8px 12px; margin-bottom: 10px; border-radius: 10px;
+      background: rgba(59,130,246,.14); border: 1px solid rgba(59,130,246,.45);
+      font-size: 0.8rem;
+    }
+    .bulk-bar.open { display: flex; }
+    .row-badges { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 4px; }
+    .err-snippet {
+      margin-top: 4px; font-size: 0.72rem; color: #fca5a5;
+      background: rgba(239,68,68,.12); border: 1px solid rgba(239,68,68,.3);
+      border-radius: 6px; padding: 3px 7px; word-break: break-word;
+    }
+    .row-actions { display: flex; gap: 5px; flex-wrap: wrap; }
   </style>
 </head>
 <body>
@@ -304,24 +328,59 @@
       <div class="split">
         <section class="card">
           <div class="section-head">
-            <h2>Live Queue &amp; Upload Progress (Click row to Edit SEO)</h2>
-            <div style="display:flex; gap:8px; flex-wrap:wrap;">
-              <input id="search-input" class="inline-ctrl" type="text" placeholder="Search title or bundle..." />
-              <select id="status-filter" class="inline-ctrl">
-                <option value="all">All Statuses</option>
-                <option value="completed">Completed</option>
-                <option value="pending">Pending</option>
-                <option value="uploading">Uploading</option>
-                <option value="failed">Failed</option>
-                <option value="partial_failed">Partial Failed</option>
-                <option value="quarantined">Quarantined</option>
+            <div>
+              <h2 style="margin:0;">Live Queue &amp; Upload Progress (Click row to Edit SEO)</h2>
+              <div id="queue-updated-at" class="muted mono" style="font-size:0.72rem; margin-top:2px;">Updated: --</div>
+            </div>
+            <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+              <button type="button" id="btn-refresh-queue" class="sm primary">↻ Refresh</button>
+              <select id="auto-refresh-select" class="inline-ctrl" style="padding:5px 8px; font-size:0.76rem;" title="Auto-Refresh Interval">
+                <option value="3000" selected>Auto: 3s</option>
+                <option value="5000">Auto: 5s</option>
+                <option value="15000">Auto: 15s</option>
+                <option value="0">Auto: Off</option>
               </select>
+              <button type="button" id="btn-export-csv" class="sm">⬇ Export CSV</button>
+            </div>
+          </div>
+          <div class="queue-toolbar">
+            <input id="search-input" class="inline-ctrl" type="text" style="flex:1; min-width:170px;" placeholder="Search title or bundle..." />
+            <select id="status-filter" class="inline-ctrl">
+              <option value="all">All Statuses</option>
+              <option value="completed">Completed</option>
+              <option value="pending">Pending</option>
+              <option value="uploading">Uploading</option>
+              <option value="pending_approval">Pending Approval</option>
+              <option value="failed">Failed</option>
+              <option value="partial_failed">Partial Failed</option>
+              <option value="quarantined">Quarantined</option>
+            </select>
+            <select id="route-filter" class="inline-ctrl">
+              <option value="all">All Folders / Routes</option>
+            </select>
+            <select id="sort-select" class="inline-ctrl">
+              <option value="breaking">Sort: Breaking First</option>
+              <option value="newest">Sort: Newest</option>
+              <option value="largest">Sort: Largest File</option>
+              <option value="failed_first">Sort: Failed First</option>
+            </select>
+          </div>
+          <div id="queue-status-chips" class="queue-chips"></div>
+          <div id="bulk-action-bar" class="bulk-bar">
+            <strong id="bulk-count-label">0 selected</strong>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <button type="button" id="btn-bulk-retry" class="sm primary">Retry Selected</button>
+              <button type="button" id="btn-bulk-boost" class="sm">⚡ Make Breaking</button>
+              <button type="button" id="btn-bulk-approve" class="sm success">Approve Selected</button>
+              <button type="button" id="btn-bulk-delete" class="sm danger">Delete Selected</button>
+              <button type="button" id="btn-bulk-clear" class="sm">Clear</button>
             </div>
           </div>
           <div style="overflow-x:auto; -webkit-overflow-scrolling:touch;">
             <table>
               <thead>
                 <tr>
+                  <th style="width:28px;"><input id="select-all-jobs" type="checkbox" title="Select all on this page" /></th>
                   <th>Video / AI Title</th>
                   <th>Progress / Status</th>
                   <th>Platforms</th>
@@ -329,7 +388,7 @@
                 </tr>
               </thead>
               <tbody id="jobs-tbody">
-                <tr><td colspan="4" class="muted">Loading jobs...</td></tr>
+                <tr><td colspan="5" class="muted">Loading jobs...</td></tr>
               </tbody>
             </table>
           </div>
@@ -1372,22 +1431,20 @@
         banner.style.display = "none";
       }
 
-      const q = document.getElementById("search-input").value.trim().toLowerCase();
       const tbody = document.getElementById("jobs-tbody");
       tbody.textContent = "";
 
-      const filtered = latestJobs.filter((j) =>
-        !q || j.title.toLowerCase().includes(q) || j.bundle_name.toLowerCase().includes(q)
-      );
+      const filtered = latestJobs;
 
       if (!filtered.length) {
         const tr = document.createElement("tr");
         const td = document.createElement("td");
-        td.colSpan = 4;
+        td.colSpan = 5;
         td.className = "muted";
-        td.textContent = "No matching jobs. Upload a video on the right or drop into data/inbox/.";
+        td.textContent = "No matching jobs. Upload a video on the right or drop into your Export Folder.";
         tr.appendChild(td);
         tbody.appendChild(tr);
+        updateBulkBar();
         return;
       }
 
@@ -1395,9 +1452,20 @@
         const tr = document.createElement("tr");
         tr.className = "clickable";
         tr.onclick = (e) => {
-          if (e.target.tagName === "BUTTON" || e.target.tagName === "A") return;
+          if (e.target.tagName === "BUTTON" || e.target.tagName === "A" || e.target.tagName === "INPUT") return;
           openJobModal(item);
         };
+
+        const tdChk = document.createElement("td");
+        const chk = document.createElement("input");
+        chk.type = "checkbox";
+        chk.checked = selectedJobIds.has(item.id);
+        chk.onchange = () => {
+          if (chk.checked) selectedJobIds.add(item.id);
+          else selectedJobIds.delete(item.id);
+          updateBulkBar();
+        };
+        tdChk.appendChild(chk);
 
         const tdTitle = document.createElement("td");
         const strong = document.createElement("div");
@@ -1408,6 +1476,27 @@
         sub.textContent = item.bundle_name + " • " + item.file_size_mb + " MB • " + item.playlist_key;
         tdTitle.appendChild(strong);
         tdTitle.appendChild(sub);
+
+        const badgeRow = document.createElement("div");
+        badgeRow.className = "row-badges";
+        if (item.priority >= 10) {
+          badgeRow.appendChild(makePill("⚡ BREAKING", "err"));
+        }
+        if (item.route_tag && item.route_tag !== "all") {
+          badgeRow.appendChild(makePill("Folder: " + item.route_tag, ""));
+        }
+        if (item.is_dry_run) {
+          badgeRow.appendChild(makePill("DRY-RUN (Simulated)", "warn"));
+        }
+        if (badgeRow.childNodes.length) {
+          tdTitle.appendChild(badgeRow);
+        }
+        if (item.error_message) {
+          const errBox = document.createElement("div");
+          errBox.className = "err-snippet";
+          errBox.textContent = "Error: " + String(item.error_message).slice(0, 140);
+          tdTitle.appendChild(errBox);
+        }
 
         const tdStatus = document.createElement("td");
         const cls = item.status === "completed" ? "ok" :
@@ -1435,15 +1524,16 @@
         if (item.uploads && item.uploads.length) {
           for (const u of item.uploads) {
             const row = document.createElement("div");
-            if (u.remote_url) {
+            const isSimUrl = u.remote_url && String(u.remote_url).startsWith("dryrun://");
+            if (u.remote_url && !isSimUrl) {
               const a = document.createElement("a");
               a.href = u.remote_url;
               a.target = "_blank";
               a.rel = "noopener noreferrer";
-              a.textContent = u.platform + " (" + u.status + ")";
+              a.textContent = u.platform + " (" + u.status + ") ↗";
               row.appendChild(a);
             } else {
-              row.textContent = u.platform + " (" + u.status + ")";
+              row.textContent = u.platform + " (" + u.status + (isSimUrl ? " • sim" : "") + ")";
             }
             tdPlat.appendChild(row);
           }
@@ -1453,16 +1543,47 @@
         }
 
         const tdAct = document.createElement("td");
+        const actWrap = document.createElement("div");
+        actWrap.className = "row-actions";
+
         const editBtn = document.createElement("button");
         editBtn.className = "sm";
         editBtn.textContent = "Edit SEO";
         editBtn.onclick = () => openJobModal(item);
-        tdAct.appendChild(editBtn);
+        actWrap.appendChild(editBtn);
+
+        const copyBtn = document.createElement("button");
+        copyBtn.className = "sm";
+        copyBtn.textContent = "Copy";
+        copyBtn.title = "Copy AI Title";
+        copyBtn.onclick = async () => {
+          try {
+            await navigator.clipboard.writeText(item.title);
+            showToast("Copied title!", "success", 2000);
+          } catch (_) {
+            showToast("Title: " + item.title, "info", 2500);
+          }
+        };
+        actWrap.appendChild(copyBtn);
+
+        if (item.priority < 10 && ["pending", "pending_approval", "ready"].includes(item.status)) {
+          const boostBtn = document.createElement("button");
+          boostBtn.className = "sm";
+          boostBtn.textContent = "⚡ Boost";
+          boostBtn.title = "Promote to Breaking News priority";
+          boostBtn.onclick = () =>
+            runButtonAction(boostBtn, "Boosting...", async () => {
+              const r = await fetch("/api/jobs/" + encodeURIComponent(item.id) + "/boost", { method: "POST" });
+              if (!r.ok) throw new Error("Boost failed");
+              showToast("Promoted to BREAKING priority!", "success");
+              refreshJobs();
+            });
+          actWrap.appendChild(boostBtn);
+        }
 
         if (item.status === "pending_approval") {
           const appBtn = document.createElement("button");
           appBtn.className = "sm success";
-          appBtn.style.marginLeft = "6px";
           appBtn.textContent = "Approve";
           appBtn.onclick = () =>
             runButtonAction(appBtn, "Approving...", async () => {
@@ -1471,13 +1592,12 @@
               showToast("Approved & queued: " + item.bundle_name, "success");
               refreshAll();
             });
-          tdAct.appendChild(appBtn);
+          actWrap.appendChild(appBtn);
         }
 
         if (["pending", "pending_approval", "seo_processing", "uploading"].includes(item.status)) {
           const cancelBtn = document.createElement("button");
           cancelBtn.className = "sm danger";
-          cancelBtn.style.marginLeft = "6px";
           cancelBtn.textContent = "Cancel";
           cancelBtn.onclick = async () => {
             if (!window.confirm("Cancel upload for " + item.bundle_name + "?")) {
@@ -1491,13 +1611,12 @@
               refreshAll();
             });
           };
-          tdAct.appendChild(cancelBtn);
+          actWrap.appendChild(cancelBtn);
         }
 
         if (["failed", "partial_failed", "paused", "dlq"].includes(item.status)) {
           const retryBtn = document.createElement("button");
           retryBtn.className = "sm primary";
-          retryBtn.style.marginLeft = "6px";
           retryBtn.textContent = "Retry";
           retryBtn.onclick = () =>
             runButtonAction(retryBtn, "Retrying...", async () => {
@@ -1506,15 +1625,18 @@
               showToast("Re-queued: " + item.bundle_name, "success");
               refreshAll();
             });
-          tdAct.appendChild(retryBtn);
+          actWrap.appendChild(retryBtn);
         }
 
+        tdAct.appendChild(actWrap);
+        tr.appendChild(tdChk);
         tr.appendChild(tdTitle);
         tr.appendChild(tdStatus);
         tr.appendChild(tdPlat);
         tr.appendChild(tdAct);
         tbody.appendChild(tr);
       }
+      updateBulkBar();
     }
 
     async function refreshOverview() {
@@ -1722,11 +1844,81 @@
       showToast(res.ok ? "Telegram test alert sent!" : "Telegram not configured or failed.");
     };
 
+    const selectedJobIds = new Set();
+    let pollTimerId = null;
+
+    function updateBulkBar() {
+      const bar = document.getElementById("bulk-action-bar");
+      const lbl = document.getElementById("bulk-count-label");
+      const selAll = document.getElementById("select-all-jobs");
+      const count = selectedJobIds.size;
+      if (count > 0) {
+        bar.classList.add("open");
+        lbl.textContent = count + " job(s) selected";
+      } else {
+        bar.classList.remove("open");
+      }
+      if (selAll) {
+        const pageIds = latestJobs.map((j) => j.id);
+        selAll.checked = pageIds.length > 0 && pageIds.every((id) => selectedJobIds.has(id));
+      }
+    }
+
+    function renderStatusChips(statusCounts, activeStatus) {
+      const wrap = document.getElementById("queue-status-chips");
+      if (!wrap) return;
+      wrap.textContent = "";
+      const defs = [
+        ["all", "All"],
+        ["uploading", "Uploading"],
+        ["pending", "Pending"],
+        ["failed", "Failed"],
+        ["completed", "Completed"],
+        ["quarantined", "Quarantined"],
+      ];
+      for (const [key, label] of defs) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "chip-btn" + (activeStatus === key ? " active" : "");
+        const cnt = (statusCounts && typeof statusCounts[key] === "number") ? statusCounts[key] : 0;
+        btn.textContent = label + " (" + cnt + ")";
+        btn.onclick = () => {
+          document.getElementById("status-filter").value = key;
+          jobsPage = 1;
+          refreshJobs();
+        };
+        wrap.appendChild(btn);
+      }
+    }
+
+    function syncRouteFilterOptions(routes) {
+      const sel = document.getElementById("route-filter");
+      if (!sel || !Array.isArray(routes)) return;
+      const prev = sel.value || "all";
+      sel.textContent = "";
+      const optAll = document.createElement("option");
+      optAll.value = "all";
+      optAll.textContent = "All Folders / Routes";
+      sel.appendChild(optAll);
+      for (const r of routes) {
+        if (r === "all") continue;
+        const opt = document.createElement("option");
+        opt.value = r;
+        opt.textContent = "Folder: " + r;
+        sel.appendChild(opt);
+      }
+      sel.value = routes.includes(prev) ? prev : "all";
+    }
+
     async function refreshJobs() {
       const filter = document.getElementById("status-filter").value;
+      const routeTag = document.getElementById("route-filter").value || "all";
+      const sortBy = document.getElementById("sort-select").value || "breaking";
       const q = document.getElementById("search-input").value.trim();
       const params = new URLSearchParams({
         status: filter,
+        route_tag: routeTag,
+        sort: sortBy,
         page: String(jobsPage),
         page_size: String(JOBS_PAGE_SIZE),
       });
@@ -1739,10 +1931,95 @@
       jobsTotalPages = data.total_pages || 1;
       document.getElementById("jobs-page-info").textContent =
         "Page " + jobsPage + " of " + jobsTotalPages + " (" + (data.total || 0) + " jobs • 30/page)";
+      document.getElementById("queue-updated-at").textContent =
+        "Updated: " + new Date().toLocaleTimeString();
       document.getElementById("btn-page-prev").disabled = jobsPage <= 1;
       document.getElementById("btn-page-next").disabled = jobsPage >= jobsTotalPages;
+      renderStatusChips(data.status_counts || {}, filter);
+      syncRouteFilterOptions(data.available_routes || []);
       renderJobsTable();
     }
+
+    document.getElementById("btn-refresh-queue").onclick = () =>
+      runButtonAction(document.getElementById("btn-refresh-queue"), "Refreshing...", async () => {
+        await Promise.all([refreshJobs(), refreshOverview()]);
+        showToast("Live Queue refreshed!", "success", 2000);
+      });
+
+    document.getElementById("btn-export-csv").onclick = () => {
+      const params = new URLSearchParams({
+        status: document.getElementById("status-filter").value,
+        route_tag: document.getElementById("route-filter").value || "all",
+      });
+      const q = document.getElementById("search-input").value.trim();
+      if (q) params.set("q", q);
+      window.location.href = "/api/jobs/export.csv?" + params.toString();
+      showToast("Downloading Excel-compatible Bangla CSV...", "info", 2500);
+    };
+
+    document.getElementById("select-all-jobs").onchange = (e) => {
+      const checked = e.target.checked;
+      for (const j of latestJobs) {
+        if (checked) selectedJobIds.add(j.id);
+        else selectedJobIds.delete(j.id);
+      }
+      renderJobsTable();
+    };
+
+    async function runBulkAction(action, btn, busyLabel) {
+      const ids = Array.from(selectedJobIds);
+      if (!ids.length) {
+        showToast("Select at least one job first.", "warn");
+        return;
+      }
+      if (action === "delete" && !window.confirm("Delete " + ids.length + " selected job(s) permanently?")) {
+        showToast("Bulk delete cancelled.", "warn");
+        return;
+      }
+      await runButtonAction(btn, busyLabel, async () => {
+        const res = await fetch("/api/jobs/bulk", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action, job_ids: ids }),
+        });
+        const d = await res.json();
+        if (!res.ok) throw new Error(d.detail || "Bulk action failed");
+        selectedJobIds.clear();
+        showToast("Bulk " + action + " applied to " + (d.affected || 0) + " job(s)!", "success");
+        await refreshAll();
+      });
+    }
+
+    document.getElementById("btn-bulk-retry").onclick = () =>
+      runBulkAction("retry", document.getElementById("btn-bulk-retry"), "Retrying...");
+    document.getElementById("btn-bulk-boost").onclick = () =>
+      runBulkAction("boost_breaking", document.getElementById("btn-bulk-boost"), "Boosting...");
+    document.getElementById("btn-bulk-approve").onclick = () =>
+      runBulkAction("approve", document.getElementById("btn-bulk-approve"), "Approving...");
+    document.getElementById("btn-bulk-delete").onclick = () =>
+      runBulkAction("delete", document.getElementById("btn-bulk-delete"), "Deleting...");
+    document.getElementById("btn-bulk-clear").onclick = () => {
+      selectedJobIds.clear();
+      renderJobsTable();
+    };
+
+    document.getElementById("route-filter").onchange = () => { jobsPage = 1; refreshJobs(); };
+    document.getElementById("sort-select").onchange = () => { jobsPage = 1; refreshJobs(); };
+
+    function configureAutoRefresh(ms) {
+      if (pollTimerId) {
+        clearInterval(pollTimerId);
+        pollTimerId = null;
+      }
+      if (ms > 0) {
+        pollTimerId = setInterval(refreshAll, ms);
+      }
+    }
+    document.getElementById("auto-refresh-select").onchange = (e) => {
+      const ms = Number(e.target.value) || 0;
+      configureAutoRefresh(ms);
+      showToast(ms > 0 ? "Auto-Refresh set to " + (ms / 1000) + "s" : "Auto-Refresh paused (use ↻ Refresh)", "info", 2200);
+    };
 
     document.getElementById("btn-page-prev").onclick = () => {
       if (jobsPage > 1) { jobsPage -= 1; refreshJobs(); }
@@ -2544,7 +2821,7 @@
 
     checkAuthSession();
     refreshAll();
-    setInterval(refreshAll, 3000);
+    configureAutoRefresh(3000);
   </script>
 </body>
 </html>

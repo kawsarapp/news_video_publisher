@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import shutil
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,6 +18,7 @@ from publisher.security.validator import (
     ValidatedFile,
     validate_incoming_file,
 )
+from publisher.win_compat import fast_move_file
 
 logger = structlog.get_logger(__name__)
 
@@ -71,14 +71,7 @@ def quarantine_file(file_path: Path, quarantine_dir: Path, reason: str) -> Path:
     """Move a rejected/suspicious file into quarantine without executing it."""
     quarantine_dir.mkdir(parents=True, exist_ok=True)
     target = quarantine_dir / f"{int(time.time())}_{file_path.name}"
-    for attempt in range(4):
-        try:
-            shutil.move(str(file_path), str(target))
-            break
-        except PermissionError:
-            if attempt == 3:
-                raise
-            time.sleep(0.5)
+    fast_move_file(file_path, target, retries=4, delay_seconds=0.5)
     logger.warning("file_quarantined", file=file_path.name, reason=reason, target=str(target))
     return target
 

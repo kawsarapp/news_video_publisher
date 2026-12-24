@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import csv
+import io
 import re
 import shutil
 import tempfile
@@ -13,11 +15,11 @@ from typing import Annotated, Any, Literal
 from arq import create_pool
 from arq.connections import RedisSettings
 from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
-from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
-from sqlalchemy import desc, func, select
+from sqlalchemy import case, desc, func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import selectinload
 
@@ -74,8 +76,8 @@ class ModeUpdateRequest(BaseModel):
 
 
 class BulkJobsRequest(BaseModel):
-    job_ids: list[str] = Field(min_length=1, max_length=100)
-    action: Literal["approve", "retry", "delete"]
+    action: Literal["retry", "delete", "boost_breaking", "approve"]
+    job_ids: list[str] = Field(min_length=1, max_length=200)
 
 
 class CredentialsUpdateRequest(BaseModel):
@@ -470,7 +472,7 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
 
     @app.post("/api/jobs/bulk")
     async def api_bulk_jobs(body: BulkJobsRequest) -> dict[str, Any]:
-        """Bulk Approve, Retry, or Delete selected jobs with mandatory AuditLog entry."""
+        """Bulk Approve, Retry, Breaking Boost, or Delete selected jobs with AuditLog."""
         settings = _cfg()
         affected = 0
         enqueue_ids: list[str] = []
@@ -496,6 +498,9 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
                         job.error_message = None
                         enqueue_ids.append(job.id)
                         affected += 1
+                    elif body.action == "boost_breaking":
+                        job.priority = 10
+                        affected += 1
                 session.add(
                     AuditLog(
                         event_type=f"bulk_jobs_{body.action}",
@@ -508,12 +513,15 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
             await engine.dispose()
 
         if enqueue_ids:
-            redis_pool = await create_pool(RedisSettings.from_dsn(settings.redis_url))
             try:
-                for jid in enqueue_ids:
-                    await redis_pool.enqueue_job("process_video_job", jid)
-            finally:
-                await redis_pool.close()
+                redis_pool = await create_pool(RedisSettings.from_dsn(settings.redis_url))
+                try:
+                    for jid in enqueue_ids:
+                        await redis_pool.enqueue_job("process_video_job", jid)
+                finally:
+                    await redis_pool.close()
+            except (OSError, RedisError):
+                pass
 
         return {"ok": True, "action": body.action, "affected": affected}
 
@@ -576,10 +584,20 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
             await redis_pool.close()
         return {"ok": True, "job_id": job_id}
 
+    def _is_dry_run_job(job: VideoJob) -> bool:
+        if not job.uploads:
+            return False
+        return all(
+            (u.remote_id or "").startswith("dryrun_") or (u.remote_url or "").startswith("dryrun://")
+            for u in job.uploads
+        )
+
     @app.get("/api/jobs")
     async def api_jobs(
         status: str | None = Query(default=None),
         q: str | None = Query(default=None),
+        route_tag: str | None = Query(default=None),
+        sort: Literal["breaking", "newest", "largest", "failed_first"] = Query(default="breaking"),
         page: int = Query(default=1, ge=1),
         page_size: int = Query(default=30, ge=1, le=100),
     ) -> dict[str, Any]:
@@ -599,6 +617,10 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
                     except ValueError as exc:
                         raise HTTPException(status_code=400, detail="Invalid status filter") from exc
 
+                if route_tag and route_tag != "all":
+                    base_stmt = base_stmt.where(VideoJob.route_tag == route_tag)
+                    count_stmt = count_stmt.where(VideoJob.route_tag == route_tag)
+
                 if q and q.strip():
                     like = f"%{q.strip()}%"
                     cond = VideoJob.bundle_name.ilike(like) | VideoJob.editor_raw_text.ilike(like)
@@ -610,20 +632,55 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
                 safe_page = min(page, total_pages)
                 offset = (safe_page - 1) * page_size
 
+                if sort == "newest":
+                    order_cols = (desc(VideoJob.created_at),)
+                elif sort == "largest":
+                    order_cols = (desc(VideoJob.file_size_bytes), desc(VideoJob.created_at))
+                elif sort == "failed_first":
+                    fail_rank = case(
+                        (VideoJob.status.in_([JobStatus.FAILED, JobStatus.PARTIAL_FAILED, JobStatus.DLQ]), 0),
+                        else_=1,
+                    )
+                    order_cols = (fail_rank, desc(VideoJob.created_at))
+                else:
+                    order_cols = (desc(VideoJob.priority), desc(VideoJob.created_at))
+
                 stmt = (
                     base_stmt.options(selectinload(VideoJob.uploads))
-                    .order_by(desc(VideoJob.priority), desc(VideoJob.created_at))
+                    .order_by(*order_cols)
                     .offset(offset)
                     .limit(page_size)
                 )
 
                 jobs = (await session.execute(stmt)).scalars().all()
+
+                # Status counts for quick-filter chips & available route tags
+                sc_rows = (
+                    await session.execute(
+                        select(VideoJob.status, func.count(VideoJob.id)).group_by(VideoJob.status)
+                    )
+                ).all()
+                status_counts: dict[str, int] = {s.value: 0 for s in JobStatus}
+                for st_val, cnt in sc_rows:
+                    status_counts[st_val.value] = int(cnt)
+                status_counts["all"] = sum(status_counts.values())
+
+                route_rows = (
+                    await session.execute(
+                        select(VideoJob.route_tag).distinct().order_by(VideoJob.route_tag)
+                    )
+                ).scalars().all()
+                available_routes = [r for r in route_rows if r]
+
                 progress_map = await get_jobs_progress(settings.redis_url, [j.id for j in jobs])
                 items = [
                     {
                         "id": j.id,
                         "bundle_name": j.bundle_name,
                         "status": j.status.value,
+                        "priority": j.priority,
+                        "route_tag": j.route_tag or "all",
+                        "is_dry_run": _is_dry_run_job(j),
                         "sha256": j.sha256_hash,
                         "sha256_short": j.sha256_hash[:12],
                         "file_size_mb": round(j.file_size_bytes / (1024 * 1024), 2),
@@ -663,6 +720,8 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
                 "page_size": page_size,
                 "total": 0,
                 "total_pages": 1,
+                "status_counts": {},
+                "available_routes": [],
             }
         finally:
             await engine.dispose()
@@ -673,7 +732,115 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
             "page_size": page_size,
             "total": total,
             "total_pages": total_pages,
+            "status_counts": status_counts,
+            "available_routes": available_routes,
         }
+
+    @app.get("/api/jobs/export.csv")
+    async def api_export_jobs_csv(
+        status: str | None = Query(default=None),
+        q: str | None = Query(default=None),
+        route_tag: str | None = Query(default=None),
+    ) -> Response:
+        """Export filtered queue jobs as UTF-8 BOM CSV (opens Bangla cleanly in Windows Excel)."""
+        settings = _cfg()
+        engine = create_engine(settings.database_url)
+        rows_out: list[list[Any]] = []
+        try:
+            factory = create_session_factory(engine)
+            async with session_scope(factory) as session:
+                stmt = select(VideoJob).options(selectinload(VideoJob.uploads))
+                if status and status != "all":
+                    try:
+                        stmt = stmt.where(VideoJob.status == JobStatus(status))
+                    except ValueError as exc:
+                        raise HTTPException(status_code=400, detail="Invalid status filter") from exc
+                if route_tag and route_tag != "all":
+                    stmt = stmt.where(VideoJob.route_tag == route_tag)
+                if q and q.strip():
+                    like = f"%{q.strip()}%"
+                    stmt = stmt.where(
+                        VideoJob.bundle_name.ilike(like) | VideoJob.editor_raw_text.ilike(like)
+                    )
+                stmt = stmt.order_by(desc(VideoJob.created_at)).limit(1000)
+                jobs = (await session.execute(stmt)).scalars().all()
+                for j in jobs:
+                    title = (j.seo_payload or {}).get("title") or j.bundle_name
+                    playlist = (j.seo_payload or {}).get("playlist_key") or "general_news"
+                    urls = " | ".join(
+                        f"{u.platform.value}:{u.remote_url or u.status.value}" for u in j.uploads
+                    )
+                    rows_out.append(
+                        [
+                            j.id,
+                            j.created_at.isoformat(),
+                            title,
+                            j.bundle_name,
+                            j.status.value,
+                            "SIMULATED" if _is_dry_run_job(j) else "LIVE",
+                            j.priority,
+                            j.route_tag or "all",
+                            playlist,
+                            round(j.file_size_bytes / (1024 * 1024), 2),
+                            urls,
+                            j.error_message or "",
+                        ]
+                    )
+        finally:
+            await engine.dispose()
+
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(
+            [
+                "Job ID",
+                "Created At",
+                "AI Title",
+                "Bundle Name",
+                "Status",
+                "Mode",
+                "Priority",
+                "Route Tag",
+                "Playlist",
+                "Size (MB)",
+                "Platform Links",
+                "Error Message",
+            ]
+        )
+        writer.writerows(rows_out)
+        # UTF-8 BOM ensures Windows Microsoft Excel renders Bangla UTF-8 without corruption
+        csv_bytes = ("\ufeff" + buf.getvalue()).encode("utf-8")
+        return Response(
+            content=csv_bytes,
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="nvp_queue_export.csv"'},
+        )
+
+    @app.post("/api/jobs/{job_id}/boost")
+    async def api_boost_job(job_id: str) -> dict[str, Any]:
+        """Promote a job to Breaking News priority (priority=10)."""
+        settings = _cfg()
+        engine = create_engine(settings.database_url)
+        try:
+            factory = create_session_factory(engine)
+            async with session_scope(factory) as session:
+                job = (
+                    await session.execute(select(VideoJob).where(VideoJob.id == job_id))
+                ).scalar_one_or_none()
+                if job is None:
+                    raise HTTPException(status_code=404, detail="Job not found")
+                job.priority = 10
+                session.add(
+                    AuditLog(
+                        event_type="job_priority_boosted",
+                        job_id=job.id,
+                        actor="dashboard",
+                        message=f"Boosted {job.bundle_name} to BREAKING priority (10)",
+                    )
+                )
+        finally:
+            await engine.dispose()
+        return {"ok": True, "job_id": job_id, "priority": 10}
 
     @app.patch("/api/jobs/{job_id}/seo")
     async def api_edit_job_seo(job_id: str, body: SEOEditRequest) -> dict[str, Any]:

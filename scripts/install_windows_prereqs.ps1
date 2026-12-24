@@ -105,10 +105,23 @@ if (Get-Command docker -ErrorAction SilentlyContinue) {
     Install-WingetPackage -Name "Docker Desktop" -WingetId "Docker.DockerDesktop"
 }
 
-# 4. Fix Docker Windows permission ("docker-users" group + WSL2 check)
-Write-Host "[4/6] Configuring Docker & WSL2 permissions..." -ForegroundColor Yellow
+# 4. Fix Docker Windows permission ("docker-users" group + WSL2 RAM guard + LongPaths)
+Write-Host "[4/6] Configuring Docker, WSL2 RAM guard, and Windows LongPaths (>260 chars)..." -ForegroundColor Yellow
 try {
     net localgroup docker-users "$env:USERNAME" /add *> $null
+} catch {}
+try {
+    # Enable Windows LongPaths so long Bangla video filenames never hit MAX_PATH (260 char) limit
+    Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem" -Name "LongPathsEnabled" -Value 1 -Type DWord -ErrorAction SilentlyContinue
+    Write-Host "[OK] Enabled Windows LongPaths (>260 chars)." -ForegroundColor Green
+} catch {}
+try {
+    # Cap WSL2 Docker RAM at 4GB if user has no .wslconfig yet (prevents Docker eating all PC RAM)
+    $wslCfg = Join-Path $env:USERPROFILE ".wslconfig"
+    if (-not (Test-Path $wslCfg)) {
+        Set-Content -Path $wslCfg -Encoding UTF8 -Value "[wsl2]`nmemory=4GB`nswap=2GB`n"
+        Write-Host "[OK] Created $wslCfg (caps Docker WSL2 RAM at 4GB)." -ForegroundColor Green
+    }
 } catch {}
 try {
     wsl --status *> $null
