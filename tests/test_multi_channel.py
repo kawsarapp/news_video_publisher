@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import stat
 from pathlib import Path
 
@@ -21,8 +22,9 @@ def test_pkce_and_secure_account_secret_storage(tmp_path: Path) -> None:
 
     path = save_account_secret(tmp_path, "acct-1", {"refresh_token": "tok"})
     assert path.is_file()
-    mode = stat.S_IMODE(path.stat().st_mode)
-    assert mode == 0o600
+    if os.name != "nt":
+        mode = stat.S_IMODE(path.stat().st_mode)
+        assert mode == 0o600
 
 
 def test_build_uploaders_from_multiple_channels_and_pages(tmp_path: Path) -> None:

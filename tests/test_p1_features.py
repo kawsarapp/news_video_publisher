@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 import pytest
@@ -21,6 +22,8 @@ def test_rich_deterministic_seo_has_detailed_description_and_tags() -> None:
 
 
 def test_ffprobe_rejects_corrupt_mp4(tmp_path: Path) -> None:
+    if not shutil.which("ffprobe"):
+        pytest.skip("ffprobe not installed on test runner")
     corrupt = tmp_path / "corrupt.mp4"
     corrupt.write_bytes(b"\x00\x00\x00\x18ftypmp42not-a-real-video-stream")
     with pytest.raises(MediaQualityError):
