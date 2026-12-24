@@ -17,7 +17,7 @@
 #define MyAppURL "https://github.com/kawsarapp/news_video_publisher"
 
 [Setup]
-AppId={{8E92D6F4-4B73-4F2D-9A11-74E2B8B5C901}
+AppId=NewsVideoPublisher.Windows.App
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
@@ -37,8 +37,8 @@ UninstallDisplayIcon={app}\installer\windows\nvp_icon.ico
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
-ArchitecturesAllowed=x64compatible
-ArchitecturesInstallIn64BitMode=x64compatible
+ArchitecturesAllowed=x64
+ArchitecturesInstallIn64BitMode=x64
 CloseApplications=yes
 
 [Languages]
