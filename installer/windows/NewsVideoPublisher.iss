@@ -66,7 +66,7 @@ Name: "{app}\secrets\accounts"; Permissions: users-modify
 
 [Registry]
 ; Enable Windows LongPaths (>260 chars) so long Bangla filenames never fail
-Root: HKLM; Subkey: "SYSTEM\CurrentControlSet\Control\FileSystem"; ValueType: dword; ValueName: "LongPathsEnabled"; ValueData: "1"; Flags: uninsneveruninstall
+Root: HKLM; Subkey: "SYSTEM\CurrentControlSet\Control\FileSystem"; ValueType: dword; ValueName: "LongPathsEnabled"; ValueData: "1"
 
 [Files]
 Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
