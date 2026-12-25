@@ -29,7 +29,9 @@
 * **`3_Stop_Publisher.bat`** ফাইলে ডাবল-ক্লিক করুন।
 
 ## ২৪/৭ Windows প্রোডাকশন টিপস (সুপার ফাস্ট ও ঝামেলামুক্ত রাখতে)
-* **Export Folder সেটআপ:** Tab 2-এ যেকোনো পাথ দিন (যেমন `D:\NewsExports` বা Windows Explorer-এর `"Copy as path"`)। অন্য ড্রাইভ (`D:\`) দিলে সিস্টেম নিজে থেকেই সেই ড্রাইভে `.nvp_processing` বসাবে, ফলে ১০–১৫ GB ভিডিও ০.০১ সেকেন্ডে মুভ হবে।
+* **Export Folder ও Office LAN Network Share সেটআপ:**
+  * লোকাল ফোল্ডার (`D:\NewsExports` বা `"Copy as path"`) দিলে সিস্টেম নিজে থেকেই সেই ড্রাইভে `.nvp_processing` বসাবে (১০–১৫ GB ভিডিও ০.০১ সেকেন্ডে মুভ হবে)।
+  * **অফিসের Local IP Common Share** হলে mapped drive `Z:\` না দিয়ে Tab 2-এ **`🌐 Connect Office LAN / SMB Share`** ক্লিক করে সরাসরি `\\192.168.x.x\Exports` + Username/Password দিন এবং **`Copy to Local SSD`** মোড সিলেক্ট করুন (অরিজিনাল ফাইল শেয়ারে নিরাপদ থাকবে, আপলোড শেষে লোকাল কপি অটো-ডিলিট হবে)।
 * **Windows Sleep বন্ধ রাখুন:** Control Panel → Power Options → *Put the computer to sleep: Never* (অথবা Admin PowerShell-এ `powercfg /change standby-timeout-ac 0`)।
 * **Windows Defender Exclusion:** ১০–১৫ GB ভিডিও স্ক্যান লক এড়াতে আপনার Export Folder (যেমন `D:\NewsExports`) Windows Security → Exclusions-এ যোগ করে নিন।
 * **Windows Firewall:** প্রথমবার `127.0.0.1:8787` চালু হলে Firewall পপআপে **Allow access** দিন।

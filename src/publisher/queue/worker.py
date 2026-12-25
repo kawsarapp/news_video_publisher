@@ -391,6 +391,22 @@ async def process_video_job(ctx: dict[str, Any], job_id: str) -> str:
                     )
                 except (OSError, RuntimeError, ValueError) as exc:
                     logger.warning("r2_auto_delete_failed", key=r2_staged_key, error=str(exc))
+            # In LAN Share Copy Mode, auto-delete ONLY the local processing/ copy to save SSD space
+            if (
+                settings.inbox_ingest_mode == "copy"
+                and settings.auto_delete_local_copy_after_upload
+            ):
+                proc_root = settings.processing_dir.resolve()
+                for local_str in (job.video_path, job.metadata_path, job.thumbnail_path):
+                    if not local_str:
+                        continue
+                    try:
+                        lp = Path(local_str).resolve()
+                        lp.relative_to(proc_root)
+                        if lp.is_file():
+                            lp.unlink(missing_ok=True)
+                    except (OSError, ValueError):
+                        pass
         elif send_to_dlq and failures == len(uploaders):
             job.status = JobStatus.DLQ
         elif failures < len(uploaders):

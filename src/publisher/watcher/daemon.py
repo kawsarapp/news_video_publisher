@@ -18,6 +18,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from publisher.config import Settings, get_settings
 from publisher.db.models import AuditLog, JobStatus, VideoJob
 from publisher.db.session import create_engine, create_session_factory, session_scope
+from publisher.network_share import SeenFilesCache, fast_copy_file
 from publisher.security.sanitizer import sanitize_editor_text
 from publisher.watcher.inbox import HIGH_PRIORITY_PREFIXES, ExportBundle, discover_ready_bundles
 from publisher.win_compat import fast_move_file
@@ -38,29 +39,52 @@ def extract_title_from_filename(stem: str) -> str:
     return sanitize_editor_text(cleaned)
 
 
-def _move_bundle_to_processing(bundle: ExportBundle, processing_dir: Path) -> tuple[Path, Path | None, Path | None]:
-    """Move validated bundle files out of inbox so they are never double-scanned."""
+def _ingest_bundle_to_processing(
+    bundle: ExportBundle,
+    processing_dir: Path,
+    *,
+    ingest_mode: str = "move",
+) -> tuple[Path, Path | None, Path | None]:
+    """Ingest a validated bundle according to mode: `move`, `copy` (LAN Share), or `direct`."""
+    if ingest_mode == "direct":
+        return (
+            bundle.video.path,
+            bundle.metadata_file.path if bundle.metadata_file else None,
+            bundle.thumbnail_file.path if bundle.thumbnail_file else None,
+        )
+
     processing_dir.mkdir(parents=True, exist_ok=True)
+    transfer = fast_copy_file if ingest_mode == "copy" else fast_move_file
 
     video_dst = processing_dir / bundle.video.path.name
-    fast_move_file(bundle.video.path, video_dst)
+    transfer(bundle.video.path, video_dst)
 
     meta_dst: Path | None = None
     if bundle.metadata_file is not None and bundle.metadata_file.path.exists():
         meta_dst = processing_dir / bundle.metadata_file.path.name
-        fast_move_file(bundle.metadata_file.path, meta_dst)
+        transfer(bundle.metadata_file.path, meta_dst)
 
     thumb_dst: Path | None = None
     if bundle.thumbnail_file is not None and bundle.thumbnail_file.path.exists():
         thumb_dst = processing_dir / bundle.thumbnail_file.path.name
-        fast_move_file(bundle.thumbnail_file.path, thumb_dst)
+        transfer(bundle.thumbnail_file.path, thumb_dst)
 
     return video_dst, meta_dst, thumb_dst
 
 
+def _move_bundle_to_processing(bundle: ExportBundle, processing_dir: Path) -> tuple[Path, Path | None, Path | None]:
+    """Move validated bundle files out of inbox so they are never double-scanned."""
+    return _ingest_bundle_to_processing(bundle, processing_dir, ingest_mode="move")
+
+
 async def enqueue_discovered_bundles(settings: Settings) -> tuple[int, int]:
-    """Scan inbox once, move valid bundles to processing/, save to Postgres, enqueue to Redis."""
-    bundles = discover_ready_bundles(settings)
+    """Scan inbox once, ingest valid bundles (move/copy/direct), save to Postgres, enqueue to Redis."""
+    seen_cache = (
+        SeenFilesCache(settings.log_dir / "seen_inbox_files.json")
+        if settings.inbox_ingest_mode in {"copy", "direct"}
+        else None
+    )
+    bundles = discover_ready_bundles(settings, seen_cache=seen_cache)
     if not bundles:
         return 0, 0
 
@@ -85,6 +109,8 @@ async def enqueue_discovered_bundles(settings: Settings) -> tuple[int, int]:
                 )
                 if existing.scalar_one_or_none() is not None:
                     skipped += 1
+                    if seen_cache is not None:
+                        seen_cache.mark_seen(bundle.video.path)
                     logger.info(
                         "duplicate_bundle_skipped",
                         bundle=bundle.stem,
@@ -92,9 +118,13 @@ async def enqueue_discovered_bundles(settings: Settings) -> tuple[int, int]:
                     )
                     continue
 
-                video_dst, meta_dst, thumb_dst = _move_bundle_to_processing(
-                    bundle, settings.processing_dir
+                video_dst, meta_dst, thumb_dst = _ingest_bundle_to_processing(
+                    bundle,
+                    settings.processing_dir,
+                    ingest_mode=settings.inbox_ingest_mode,
                 )
+                if seen_cache is not None:
+                    seen_cache.mark_seen(bundle.video.path)
 
                 job = VideoJob(
                     bundle_name=bundle.stem,

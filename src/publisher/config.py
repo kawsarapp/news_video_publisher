@@ -28,8 +28,11 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+asyncpg://db:db@127.0.0.1:5432/db"
     redis_url: str = "redis://127.0.0.1:6379/0"
 
-    # Directories
+    # Directories & Office LAN / Network Share Ingest
     inbox_dir: Path = Path("./data/inbox")
+    inbox_ingest_mode: Literal["move", "copy", "direct"] = "move"
+    auto_delete_local_copy_after_upload: bool = True
+    network_share_stability_seconds: float = Field(default=8.0, ge=2.0, le=60.0)
     processing_dir: Path = Path("./data/processing")
     completed_dir: Path = Path("./data/completed")
     quarantine_dir: Path = Path("./data/quarantine")
@@ -94,7 +97,8 @@ class Settings(BaseSettings):
             self.log_dir,
             self.backup_dir,
         ):
-            directory.mkdir(parents=True, exist_ok=True)
+            if not directory.is_dir():
+                directory.mkdir(parents=True, exist_ok=True)
 
 
 def get_settings() -> Settings:

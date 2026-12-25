@@ -544,16 +544,54 @@
 
       <section class="card">
         <div class="section-head">
-          <h2>Editor Export Folder Connection (Premiere Pro / CapCut / DaVinci)</h2>
-          <span class="pill ok">Auto-Watch Every 3s</span>
+          <h2>Editor Export Folder &amp; Office LAN Network Share (Windows &amp; Linux)</h2>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <span id="export-share-pill" class="pill ok">Local Disk</span>
+            <span class="pill ok">Auto-Watch</span>
+          </div>
         </div>
         <p id="export-folder-hint" class="muted" style="font-size:0.82rem; margin-top:0;">
-          আপনার পিসির যেকোনো এক্সপোর্ট ফোল্ডার পাথ এখানে দিন (যেমন Windows-এ D:\NewsExports বা Windows Explorer-এর "Copy as path", অথবা Linux/macOS-এ ~/NewsExports)। এডিটর শুধু তার চ্যানেলের ফোল্ডারে ভিডিও এক্সপোর্ট করলেই অটোমেটিক সঠিক চ্যানেল ও পেজে আপলোড হয়ে যাবে!
+          লোকাল ফোল্ডার (যেমন Windows-এ D:\NewsExports বা Linux-এ ~/NewsExports) অথবা অফিসের Local IP Network Common Share (যেমন \\192.168.1.50\Exports বা /mnt/office_exports) এখানে দিন। নেটওয়ার্ক শেয়ারের জন্য <strong>Copy to Local SSD</strong> মোড সেরা (অরিজিনাল ফাইল শেয়ারে নিরাপদ থাকে, আর আপলোড শেষে লোকাল কপি অটো-ডিলিট হয়)।
         </p>
-        <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px;">
-          <input id="export-root-input" type="text" style="flex:1; min-width:260px;" placeholder="e.g. D:\NewsExports or ./data/inbox" />
-          <button type="button" id="btn-save-export-root" class="primary inline-ctrl">Save Folder &amp; Create Channel Folders</button>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+          <input id="export-root-input" type="text" style="flex:1; min-width:260px;" placeholder="e.g. D:\NewsExports or \\192.168.1.50\Exports or /mnt/office_exports" />
+          <select id="export-ingest-mode" class="inline-ctrl" title="How videos are ingested from Export Folder">
+            <option value="copy">Copy to Local SSD (Best for LAN Share — Keeps Original)</option>
+            <option value="direct">Direct Read from Share (Zero-Copy / Low SSD)</option>
+            <option value="move">Move File (Local Disk Only — 0.01s)</option>
+          </select>
+          <button type="button" id="btn-test-export-root" class="sm">Test Access</button>
+          <button type="button" id="btn-save-export-root" class="primary inline-ctrl">Save Folder &amp; Mode</button>
         </div>
+
+        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:12px;">
+          <button type="button" id="btn-toggle-lan-share" class="sm">🌐 Connect Office LAN / SMB Share (IP + Login)</button>
+          <label style="display:flex; gap:6px; align-items:center; font-size:0.78rem; color:var(--muted); cursor:pointer;">
+            <input id="export-autodel-copy" type="checkbox" checked />
+            Auto-delete local SSD copy after upload completes (keeps original on Office Share)
+          </label>
+        </div>
+
+        <div id="lan-share-box" style="display:none; border:1px solid var(--border); background:var(--panel-2); border-radius:10px; padding:12px; margin-bottom:14px;">
+          <div style="font-weight:600; font-size:0.86rem; margin-bottom:6px;">
+            Connect Office Local IP Common Share (Windows UNC &amp; Linux SMB/GVFS)
+          </div>
+          <p class="muted" style="font-size:0.76rem; margin-top:0;">
+            Windows-এ mapped drive <span class="mono">Z:\</span> এর বদলে সরাসরি IP পাথ (<span class="mono">\\192.168.1.50\Exports</span>) দিন — ক্রেডেনশিয়াল Windows Credential Manager-এ সেভ থাকবে। Linux-এ <span class="mono">smb://192.168.1.50/Exports</span> বা মাউন্টেড <span class="mono">/mnt/office_exports</span> দিন।
+          </p>
+          <div class="form-grid">
+            <input id="lan-share-path" type="text" placeholder="\\192.168.1.50\Exports or smb://192.168.1.50/Exports" />
+            <input id="lan-share-user" type="text" placeholder="SMB Username (optional if guest)" autocomplete="off" />
+            <input id="lan-share-pass" type="password" placeholder="SMB Password (stored in OS vault, never in .env)" autocomplete="off" />
+            <input id="lan-share-domain" type="text" placeholder="Domain / Workgroup (optional)" autocomplete="off" />
+          </div>
+          <div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap; align-items:center;">
+            <button type="button" id="btn-connect-lan-share" class="success inline-ctrl">Connect &amp; Verify Share</button>
+            <span id="lan-share-status" class="muted mono" style="font-size:0.76rem;"></span>
+          </div>
+          <pre id="lan-mount-hint" class="json-box" style="display:none; margin-top:8px;"></pre>
+        </div>
+
         <div style="overflow-x:auto;">
           <table>
             <thead>
@@ -2286,6 +2324,21 @@ nvp cleanup --hours 24  # পুরোনো Completed ফাইল ক্লি
       const d = await res.json();
       const inp = document.getElementById("export-root-input");
       if (document.activeElement !== inp) inp.value = d.inbox_dir_resolved || d.inbox_dir_configured || "";
+      const modeSel = document.getElementById("export-ingest-mode");
+      if (modeSel && document.activeElement !== modeSel && d.ingest_mode) {
+        modeSel.value = d.ingest_mode;
+      }
+      const autoDelChk = document.getElementById("export-autodel-copy");
+      if (autoDelChk && typeof d.auto_delete_local_copy === "boolean") {
+        autoDelChk.checked = d.auto_delete_local_copy;
+      }
+      const sharePill = document.getElementById("export-share-pill");
+      if (sharePill) {
+        sharePill.textContent = d.is_network_share
+          ? "Office LAN Share (" + (d.ingest_mode || "copy").toUpperCase() + ")"
+          : "Local Disk (" + (d.ingest_mode || "move").toUpperCase() + ")";
+        sharePill.className = "pill " + (d.is_network_share ? "warn" : "ok");
+      }
 
       const tbody = document.getElementById("export-folders-tbody");
       tbody.textContent = "";
@@ -2324,14 +2377,86 @@ nvp cleanup --hours 24  # পুরোনো Completed ফাইল ক্লি
       }
     }
 
+    document.getElementById("btn-toggle-lan-share").onclick = () => {
+      const box = document.getElementById("lan-share-box");
+      box.style.display = box.style.display === "none" ? "block" : "none";
+    };
+
+    document.getElementById("btn-test-export-root").onclick = () => {
+      const btn = document.getElementById("btn-test-export-root");
+      const pathVal = document.getElementById("export-root-input").value.trim();
+      if (!pathVal) { showToast("Enter a folder or network share path first.", "warn"); return; }
+      runButtonAction(btn, "Testing...", async () => {
+        const res = await fetch("/api/export-folders/test", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ path: pathVal }),
+        });
+        const d = await res.json();
+        if (!res.ok) throw new Error(d.detail || "Invalid path");
+        if (!d.readable) {
+          throw new Error(d.error || "Folder is not accessible or readable from this PC.");
+        }
+        const accessLabel = d.writable ? "Read + Write ✓" : "Read-Only ✓ (Use Copy Mode)";
+        const typeLabel = d.is_network_share ? "LAN Share" : "Local Folder";
+        if (d.recommended_ingest_mode) {
+          document.getElementById("export-ingest-mode").value = d.recommended_ingest_mode;
+        }
+        showToast(typeLabel + " OK: " + accessLabel + " • " + d.file_count + " file(s) visible", "success", 5000);
+      });
+    };
+
+    document.getElementById("btn-connect-lan-share").onclick = () => {
+      const btn = document.getElementById("btn-connect-lan-share");
+      const sharePath = document.getElementById("lan-share-path").value.trim();
+      if (!sharePath) { showToast("Enter the Office LAN share path (e.g. \\\\192.168.1.50\\Exports).", "warn"); return; }
+      runButtonAction(btn, "Connecting Share...", async () => {
+        const res = await fetch("/api/export-folders/connect-share", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            share_path: sharePath,
+            username: document.getElementById("lan-share-user").value.trim(),
+            password: document.getElementById("lan-share-pass").value,
+            domain: document.getElementById("lan-share-domain").value.trim(),
+          }),
+        });
+        const d = await res.json();
+        const hintEl = document.getElementById("lan-mount-hint");
+        const statusEl = document.getElementById("lan-share-status");
+        if (!res.ok) {
+          if (statusEl) statusEl.textContent = "Failed";
+          throw new Error(d.detail || "Could not connect to network share");
+        }
+        document.getElementById("lan-share-pass").value = "";
+        document.getElementById("export-root-input").value = d.resolved_path;
+        document.getElementById("export-ingest-mode").value = (d.access && d.access.recommended_ingest_mode) || "copy";
+        if (statusEl) {
+          statusEl.textContent = "Connected (" + d.os + "): " + d.resolved_path + (d.access && !d.access.writable ? " [Read-Only]" : " [Read/Write]");
+        }
+        if (hintEl && d.mount_hint) {
+          hintEl.style.display = "block";
+          hintEl.textContent = "Linux permanent mount command (optional):\n" + d.mount_hint;
+        }
+        showToast("Connected Office Share! Click 'Save Folder & Mode' to activate.", "success", 5500);
+      });
+    };
+
     document.getElementById("btn-save-export-root").onclick = () => {
       const btn = document.getElementById("btn-save-export-root");
       runButtonAction(btn, "Saving & Creating Folders...", async () => {
         const pathVal = document.getElementById("export-root-input").value.trim();
+        const ingestMode = document.getElementById("export-ingest-mode").value;
+        const autoDel = document.getElementById("export-autodel-copy").checked;
         const res = await fetch("/api/export-folders/configure", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ inbox_dir: pathVal || null, create_subfolders: true }),
+          body: JSON.stringify({
+            inbox_dir: pathVal || null,
+            create_subfolders: true,
+            ingest_mode: ingestMode,
+            auto_delete_local_copy: autoDel,
+          }),
         });
         let d = {};
         const rawText = await res.text();
@@ -2341,7 +2466,12 @@ nvp cleanup --hours 24  # পুরোনো Completed ফাইল ক্লি
           d = { detail: rawText.slice(0, 220) || ("HTTP " + res.status) };
         }
         if (!res.ok) throw new Error(d.detail || "Could not create folder");
-        showToast("Export folder saved (" + (d.created_subfolders || []).length + " subfolder(s) ready)!", "success");
+        const roNote = d.read_only_share ? " (Read-Only Share — Copy Mode active)" : "";
+        showToast(
+          "Export folder saved [" + (d.ingest_mode || ingestMode).toUpperCase() + "]" + roNote + " (" + (d.created_subfolders || []).length + " subfolder(s) ready)!",
+          "success",
+          5000
+        );
         refreshExportFolders();
         refreshOverview();
       });

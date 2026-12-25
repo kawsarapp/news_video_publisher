@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
@@ -29,6 +30,11 @@ from publisher.accounts import (
 from publisher.config import Settings, get_settings
 from publisher.db.models import AuditLog, ConnectedAccount, Platform
 from publisher.db.session import create_engine, create_session_factory, session_scope
+from publisher.network_share import (
+    connect_network_share,
+    is_network_share_path,
+    probe_folder_access,
+)
 from publisher.win_compat import is_different_windows_drive
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -57,6 +63,19 @@ class AccountUpdateRequest(BaseModel):
 class ExportFolderConfigRequest(BaseModel):
     inbox_dir: str | None = Field(default=None, max_length=500)
     create_subfolders: bool = True
+    ingest_mode: Literal["move", "copy", "direct"] | None = None
+    auto_delete_local_copy: bool | None = None
+
+
+class FolderTestRequest(BaseModel):
+    path: str = Field(min_length=1, max_length=500)
+
+
+class NetworkShareConnectRequest(BaseModel):
+    share_path: str = Field(min_length=3, max_length=500)
+    username: str = Field(default="", max_length=128)
+    password: str = Field(default="", max_length=256)
+    domain: str = Field(default="", max_length=128)
 
 
 class GoogleClientCredsRequest(BaseModel):
@@ -90,6 +109,13 @@ def normalize_user_folder_path(raw: str) -> str:
     # Normalize bare Windows drive root like "D:" -> "D:\\"
     if _WINDOWS_DRIVE_ONLY.match(cleaned):
         cleaned = f"{cleaned}\\"
+
+    # Allow POSIX mounted paths (including Linux GVFS /run/user/.../gvfs/smb-share:server=...)
+    # and Windows UNC shares (\\192.168.1.50\Exports)
+    if cleaned.startswith("/") and not cleaned.startswith("//"):
+        if _WINDOWS_ILLEGAL_CHARS.search(cleaned):
+            raise ValueError(f"Folder path contains invalid characters: {cleaned}")
+        return cleaned
 
     # Reject illegal Windows path characters (allow drive colon at index 1, e.g. D:\Exports)
     check_part = cleaned[2:] if len(cleaned) >= 2 and cleaned[0].isalpha() and cleaned[1] == ":" else cleaned
@@ -644,28 +670,105 @@ def build_accounts_router(settings_override: Settings | None = None) -> APIRoute
         return {
             "inbox_dir_configured": str(settings.inbox_dir),
             "inbox_dir_resolved": str(root),
+            "ingest_mode": settings.inbox_ingest_mode,
+            "auto_delete_local_copy": settings.auto_delete_local_copy_after_upload,
+            "is_network_share": is_network_share_path(root),
             "folders": folders,
         }
 
+    @router.post("/api/export-folders/test")
+    async def api_test_export_folder(body: FolderTestRequest) -> dict[str, Any]:
+        """Test read/write accessibility of any local folder or Office LAN / SMB share."""
+        try:
+            cleaned = normalize_user_folder_path(body.path)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        target = Path(cleaned)
+        if not target.is_absolute():
+            target = (PROJECT_ROOT / target).resolve()
+        report = await asyncio.to_thread(probe_folder_access, target)
+        return {"ok": report["readable"], **report}
+
+    @router.post("/api/export-folders/connect-share")
+    async def api_connect_network_share(body: NetworkShareConnectRequest) -> dict[str, Any]:
+        """Connect an Office LAN / SMB share on Windows (UNC + cmdkey) or Linux (GVFS/CIFS)."""
+        settings = _cfg()
+        try:
+            result = await asyncio.to_thread(
+                connect_network_share,
+                body.share_path,
+                username=body.username,
+                password=body.password,
+                domain=body.domain,
+            )
+        except (OSError, RuntimeError, ValueError) as exc:
+            engine = create_engine(settings.database_url)
+            try:
+                factory = create_session_factory(engine)
+                async with session_scope(factory) as session:
+                    session.add(
+                        AuditLog(
+                            event_type="network_share_connect_failed",
+                            severity="ERROR",
+                            actor="dashboard",
+                            message=f"Network share connect failed for '{body.share_path}': {exc}",
+                        )
+                    )
+            except (OSError, SQLAlchemyError):
+                pass
+            finally:
+                await engine.dispose()
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        engine = create_engine(settings.database_url)
+        try:
+            factory = create_session_factory(engine)
+            async with session_scope(factory) as session:
+                session.add(
+                    AuditLog(
+                        event_type="network_share_connected",
+                        actor="dashboard",
+                        message=f"Connected LAN share ({result['os']}): {result['resolved_path']}",
+                    )
+                )
+        except (OSError, SQLAlchemyError):
+            pass
+        finally:
+            await engine.dispose()
+        return result
+
     @router.post("/api/export-folders/configure")
     async def configure_export_folders(body: ExportFolderConfigRequest) -> dict[str, Any]:
-        """Set custom Editor Export Folder (e.g. D:\\NewsExports) and create route subfolders."""
+        """Set custom Editor Export Folder or Office LAN Share and configure ingest mode."""
         settings = _cfg()
+        is_net = False
+        read_only_share = False
+        chosen_mode = body.ingest_mode
         try:
             if body.inbox_dir and body.inbox_dir.strip():
                 cleaned_path = normalize_user_folder_path(body.inbox_dir)
                 new_path = Path(cleaned_path)
                 if not new_path.is_absolute():
                     new_path = (PROJECT_ROOT / new_path).resolve()
-                new_path.mkdir(parents=True, exist_ok=True)
+                is_net = is_network_share_path(new_path)
+                # Never call mkdir() on an already-existing folder/network share root (avoids WinError 5)
+                if not new_path.is_dir():
+                    new_path.mkdir(parents=True, exist_ok=True)
                 _upsert_env_key(PROJECT_ROOT / ".env", "INBOX_DIR", str(new_path))
                 if "INBOX_DIR" in os.environ:
                     os.environ["INBOX_DIR"] = str(new_path)
-                # On Windows, if Export Folder is on a different drive (e.g. D:\ vs C:\),
-                # colocate dot-hidden .nvp_processing on that same drive for instant 0.01s moves!
-                if is_different_windows_drive(new_path, PROJECT_ROOT):
+                # On Windows LOCAL different drive (e.g. D:\ vs C:\), colocate .nvp_processing
+                # on that local drive for instant 0.01s moves — NEVER put processing on a LAN share!
+                if is_net:
+                    _upsert_env_key(PROJECT_ROOT / ".env", "PROCESSING_DIR", "./data/processing")
+                    if "PROCESSING_DIR" in os.environ:
+                        os.environ["PROCESSING_DIR"] = "./data/processing"
+                    if chosen_mode is None:
+                        chosen_mode = "copy"
+                elif is_different_windows_drive(new_path, PROJECT_ROOT):
                     fast_proc = new_path / ".nvp_processing"
-                    fast_proc.mkdir(parents=True, exist_ok=True)
+                    if not fast_proc.is_dir():
+                        fast_proc.mkdir(parents=True, exist_ok=True)
                     _upsert_env_key(PROJECT_ROOT / ".env", "PROCESSING_DIR", str(fast_proc))
                     if "PROCESSING_DIR" in os.environ:
                         os.environ["PROCESSING_DIR"] = str(fast_proc)
@@ -674,7 +777,20 @@ def build_accounts_router(settings_override: Settings | None = None) -> APIRoute
                 root = settings.inbox_dir
                 if not root.is_absolute():
                     root = (PROJECT_ROOT / root).resolve()
-                root.mkdir(parents=True, exist_ok=True)
+                is_net = is_network_share_path(root)
+                if not root.is_dir():
+                    root.mkdir(parents=True, exist_ok=True)
+
+            if chosen_mode is not None:
+                _upsert_env_key(PROJECT_ROOT / ".env", "INBOX_INGEST_MODE", chosen_mode)
+                if "INBOX_INGEST_MODE" in os.environ:
+                    os.environ["INBOX_INGEST_MODE"] = chosen_mode
+
+            if body.auto_delete_local_copy is not None:
+                val_str = "true" if body.auto_delete_local_copy else "false"
+                _upsert_env_key(
+                    PROJECT_ROOT / ".env", "AUTO_DELETE_LOCAL_COPY_AFTER_UPLOAD", val_str
+                )
         except (OSError, ValueError) as exc:
             engine = create_engine(settings.database_url)
             try:
@@ -711,29 +827,51 @@ def build_accounts_router(settings_override: Settings | None = None) -> APIRoute
                     }
                     for tag in sorted(tags):
                         sub = root / tag
-                        sub.mkdir(parents=True, exist_ok=True)
-                        created.append(str(sub))
+                        try:
+                            if not sub.is_dir():
+                                sub.mkdir(parents=True, exist_ok=True)
+                            created.append(str(sub))
+                        except OSError:
+                            if is_net:
+                                read_only_share = True
+                            else:
+                                raise
                     session.add(
                         AuditLog(
                             event_type="export_folders_configured",
                             actor="dashboard",
-                            message=f"Configured export root {root} with {len(created)} subfolder(s)",
+                            message=(
+                                f"Configured export root {root} "
+                                f"(mode={chosen_mode or settings.inbox_ingest_mode}, "
+                                f"subfolders={len(created)}, read_only={read_only_share})"
+                            ),
                         )
                     )
             except (OSError, SQLAlchemyError):
                 try:
                     sub = root / "breaking"
-                    sub.mkdir(parents=True, exist_ok=True)
+                    if not sub.is_dir():
+                        sub.mkdir(parents=True, exist_ok=True)
                     created.append(str(sub))
                 except OSError as exc:
-                    raise HTTPException(
-                        status_code=400,
-                        detail=f"Export folder saved, but subfolder creation failed: {exc}",
-                    ) from exc
+                    if is_net:
+                        read_only_share = True
+                    else:
+                        raise HTTPException(
+                            status_code=400,
+                            detail=f"Export folder saved, but subfolder creation failed: {exc}",
+                        ) from exc
             finally:
                 await engine.dispose()
 
-        return {"ok": True, "inbox_dir": str(root), "created_subfolders": created}
+        return {
+            "ok": True,
+            "inbox_dir": str(root),
+            "ingest_mode": chosen_mode or settings.inbox_ingest_mode,
+            "is_network_share": is_net,
+            "read_only_share": read_only_share,
+            "created_subfolders": created,
+        }
 
     @router.delete("/api/accounts/{account_id}")
     async def delete_account(account_id: str) -> dict[str, Any]:

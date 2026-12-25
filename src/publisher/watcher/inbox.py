@@ -9,6 +9,7 @@ from pathlib import Path
 import structlog
 
 from publisher.config import Settings
+from publisher.network_share import SeenFilesCache, is_network_share_path
 from publisher.security.media_probe import MediaQualityError, probe_video_quality
 from publisher.security.validator import (
     ALLOWED_IMAGE_EXTENSIONS,
@@ -79,26 +80,51 @@ def quarantine_file(file_path: Path, quarantine_dir: Path, reason: str) -> Path:
 def _iter_inbox_video_candidates(inbox_dir: Path) -> list[Path]:
     """Return video files in inbox root and 1-level route subfolders (e.g. inbox/sports/)."""
     candidates: list[Path] = []
-    for entry in sorted(inbox_dir.iterdir()):
-        if entry.is_file() and entry.suffix.lower() in ALLOWED_VIDEO_EXTENSIONS:
-            candidates.append(entry)
-        elif entry.is_dir() and not entry.name.startswith("."):
-            for sub in sorted(entry.iterdir()):
-                if sub.is_file() and sub.suffix.lower() in ALLOWED_VIDEO_EXTENSIONS:
-                    candidates.append(sub)
+    try:
+        entries = sorted(inbox_dir.iterdir())
+    except OSError as exc:
+        logger.error("inbox_iterdir_failed", inbox=str(inbox_dir), error=str(exc))
+        return []
+    for entry in entries:
+        try:
+            if entry.is_file() and entry.suffix.lower() in ALLOWED_VIDEO_EXTENSIONS:
+                candidates.append(entry)
+            elif entry.is_dir() and not entry.name.startswith("."):
+                for sub in sorted(entry.iterdir()):
+                    if sub.is_file() and sub.suffix.lower() in ALLOWED_VIDEO_EXTENSIONS:
+                        candidates.append(sub)
+        except OSError:
+            continue
     return candidates
 
 
-def discover_ready_bundles(settings: Settings) -> list[ExportBundle]:
+def discover_ready_bundles(
+    settings: Settings,
+    *,
+    seen_cache: SeenFilesCache | None = None,
+) -> list[ExportBundle]:
     """Scan inbox (and route subfolders) for validated, quality-checked export bundles.
 
     Breaking/urgent videos are sorted first so they jump ahead in the queue.
+    In `copy` or `direct` mode (Office LAN Common Share), unchanged already-seen files
+    are skipped immediately with ZERO network reads, and read-only shares are never mutated.
     """
     settings.ensure_directories()
     bundles: list[ExportBundle] = []
 
+    is_net_share = is_network_share_path(settings.inbox_dir)
+    read_only_ingest = settings.inbox_ingest_mode in {"copy", "direct"}
+    stability_sec = (
+        max(settings.file_stability_seconds, settings.network_share_stability_seconds)
+        if is_net_share
+        else settings.file_stability_seconds
+    )
+
     for entry in _iter_inbox_video_candidates(settings.inbox_dir):
-        if not wait_until_file_stable(entry, settings.file_stability_seconds):
+        if read_only_ingest and seen_cache is not None and seen_cache.is_seen(entry):
+            continue
+
+        if not wait_until_file_stable(entry, stability_sec):
             logger.info("file_still_exporting_skipped", file=entry.name)
             continue
 
@@ -112,7 +138,13 @@ def discover_ready_bundles(settings: Settings) -> list[ExportBundle]:
             )
             probe_video_quality(validated_video.path)
         except (FileValidationError, MediaQualityError) as exc:
-            quarantine_file(entry, settings.quarantine_dir, str(exc))
+            if read_only_ingest:
+                # Never mutate/delete files on an Office Common Share in copy/direct mode
+                logger.warning("share_file_rejected_skipped", file=entry.name, reason=str(exc))
+                if seen_cache is not None:
+                    seen_cache.mark_seen(entry)
+            else:
+                quarantine_file(entry, settings.quarantine_dir, str(exc))
             continue
 
         stem = entry.stem
@@ -131,7 +163,8 @@ def discover_ready_bundles(settings: Settings) -> list[ExportBundle]:
                         verify_hash=False,
                     )
                 except FileValidationError as exc:
-                    quarantine_file(candidate, settings.quarantine_dir, str(exc))
+                    if not read_only_ingest:
+                        quarantine_file(candidate, settings.quarantine_dir, str(exc))
                 break
 
         for ext in ALLOWED_IMAGE_EXTENSIONS:
@@ -145,7 +178,8 @@ def discover_ready_bundles(settings: Settings) -> list[ExportBundle]:
                         verify_hash=False,
                     )
                 except FileValidationError as exc:
-                    quarantine_file(candidate, settings.quarantine_dir, str(exc))
+                    if not read_only_ingest:
+                        quarantine_file(candidate, settings.quarantine_dir, str(exc))
                 break
 
         priority, route_tag = detect_priority_and_route(validated_video.path, settings.inbox_dir)
