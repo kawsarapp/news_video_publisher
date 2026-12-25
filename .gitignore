@@ -47,6 +47,7 @@ data/backups/*
 # Build / release bundles
 build/
 dist/
+installer/windows/build_vars.iss
 
 # OS / IDE
 .DS_Store

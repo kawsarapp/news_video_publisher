@@ -2,6 +2,10 @@
 ; Builds NewsVideoPublisher-Setup-v<version>.exe with Desktop/Start Menu shortcuts,
 ; automatic user write permissions, Windows LongPaths (>260 chars), and clean Uninstaller.
 
+#if FileExists("build_vars.iss")
+  #include "build_vars.iss"
+#endif
+
 #ifndef MyAppVersion
   #define MyAppVersion "1.3.0"
 #endif

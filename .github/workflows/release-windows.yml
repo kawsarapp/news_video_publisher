@@ -82,8 +82,20 @@ jobs:
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           $stageAbs = (Resolve-Path "build\win_stage").Path
           $distAbs = (Resolve-Path "dist").Path
-          & $iscc "/DMyAppVersion=$ver" "/DStageDir=$stageAbs" "/DOutDir=$distAbs" "installer\windows\NewsVideoPublisher.iss"
-          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+          @(
+            "#define MyAppVersion `"$ver`""
+            "#define StageDir `"$stageAbs`""
+            "#define OutDir `"$distAbs`""
+          ) | Set-Content -Path "installer\windows\build_vars.iss" -Encoding ASCII
+          Get-Content "installer\windows\build_vars.iss"
+          $output = & $iscc "installer\windows\NewsVideoPublisher.iss" 2>&1
+          $exitCode = $LASTEXITCODE
+          $output | ForEach-Object { Write-Host $_ }
+          if ($exitCode -ne 0) {
+            $errLines = ($output | Select-Object -Last 10) -join " | "
+            Write-Host "::error::ISCC failed ($exitCode): $errLines"
+            throw "ISCC failed with exit code $exitCode"
+          }
           Get-ChildItem dist | Format-Table Name, Length
 
       - name: Generate SHA256SUMS.txt
