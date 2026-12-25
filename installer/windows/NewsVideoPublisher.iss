@@ -48,6 +48,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a &Desktop shortcut (Start News Video Publisher)"; GroupDescription: "Additional shortcuts:"; Flags: checkedonce
+Name: "autostart"; Description: "Start News Video Publisher &automatically in System Tray when Windows starts (24/7)"; GroupDescription: "Startup options:"; Flags: checkedonce
 
 [Dirs]
 Name: "{app}"; Permissions: users-modify
@@ -73,11 +74,13 @@ Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs c
 
 [Icons]
 Name: "{group}\Start News Video Publisher"; Filename: "{app}\2_Start_Publisher.bat"; WorkingDir: "{app}"; IconFilename: "{app}\installer\windows\nvp_icon.ico"
+Name: "{group}\Start in System Tray (Hidden 24-7)"; Filename: "powershell.exe"; Parameters: "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\scripts\windows_tray.ps1"""; WorkingDir: "{app}"; IconFilename: "{app}\installer\windows\nvp_icon.ico"
 Name: "{group}\Stop News Video Publisher"; Filename: "{app}\3_Stop_Publisher.bat"; WorkingDir: "{app}"; IconFilename: "{app}\installer\windows\nvp_icon.ico"
 Name: "{group}\Install or Repair Windows Tools"; Filename: "{app}\1_Install_Windows_Tools.bat"; WorkingDir: "{app}"; IconFilename: "{app}\installer\windows\nvp_icon.ico"
 Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\2_Start_Publisher.bat"; WorkingDir: "{app}"; IconFilename: "{app}\installer\windows\nvp_icon.ico"; Tasks: desktopicon
 
 [Run]
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\windows_autostart.ps1"""; Flags: runhidden; Tasks: autostart
 Filename: "{app}\1_Install_Windows_Tools.bat"; Description: "Install prerequisites (Python 3.12, FFmpeg, Docker) & setup environment"; Flags: postinstall shellexec skipifsilent
 Filename: "{app}\2_Start_Publisher.bat"; Description: "Launch News Video Publisher Dashboard (http://127.0.0.1:8787)"; Flags: postinstall shellexec skipifsilent unchecked

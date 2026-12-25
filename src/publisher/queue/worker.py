@@ -14,6 +14,7 @@ from arq.connections import RedisSettings
 from sqlalchemy import select
 
 from publisher.ai.seo_engine import generate_seo_metadata
+from publisher.cluster import publish_worker_heartbeat
 from publisher.config import Settings, get_settings
 from publisher.dashboard.analytics import set_job_progress
 from publisher.db.models import (
@@ -27,9 +28,16 @@ from publisher.db.models import (
 )
 from publisher.db.session import create_engine, create_session_factory, session_scope
 from publisher.media.gpu_optimizer import optimize_video_for_upload
+from publisher.media.quality_guard import (
+    analyze_broadcast_quality,
+    normalize_broadcast_loudness,
+)
 from publisher.media.shorts import convert_to_vertical_short
 from publisher.media.thumbnailer import generate_auto_thumbnail
-from publisher.media.transcriber import transcribe_video
+from publisher.media.transcriber import (
+    transcribe_video,
+    translate_segments_to_english_srt,
+)
 from publisher.notifications.telegram import send_telegram_alert
 from publisher.queue.retry_policy import classify_error_for_retry
 from publisher.security.compliance import find_sensitive_keywords
@@ -37,6 +45,10 @@ from publisher.uploaders.base import BaseUploader, DryRunUploader
 from publisher.uploaders.facebook import FacebookUploader
 from publisher.uploaders.r2 import delete_object_from_r2, upload_file_to_r2
 from publisher.uploaders.youtube import YouTubeUploader
+from publisher.uploaders.youtube_extras import (
+    post_youtube_first_comment,
+    upload_bilingual_subtitles,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -222,8 +234,37 @@ async def process_video_job(ctx: dict[str, Any], job_id: str) -> str:
     video_path = Path(job.video_path)
     editor_text = job.editor_raw_text
 
-    # #1 Auto Whisper Speech-to-Text when editor note is missing
+    # #2 Pre-Upload Broadcast Quality Guard (silent audio / black / frozen render protection)
+    if (
+        settings.enable_quality_guard
+        and video_path.is_file()
+        and job.approval_reason != "APPROVED"
+    ):
+        await set_job_progress(redis, job_id, percent=12, stage="Broadcast Quality Guard check")
+        qg = await asyncio.to_thread(analyze_broadcast_quality, video_path)
+        if not qg.passed:
+            async with session_scope(session_factory) as session:
+                q_job = (
+                    await session.execute(select(VideoJob).where(VideoJob.id == job_id))
+                ).scalar_one_or_none()
+                if q_job is not None:
+                    q_job.status = JobStatus.PENDING_APPROVAL
+                    q_job.approval_reason = "QUALITY_GUARD: " + "; ".join(qg.issues)
+                    session.add(
+                        AuditLog(
+                            event_type="quality_guard_held",
+                            severity="WARNING",
+                            job_id=q_job.id,
+                            message=f"Held {q_job.bundle_name}: {q_job.approval_reason}",
+                        )
+                    )
+            await set_job_progress(redis, job_id, percent=14, stage="Held by Broadcast Quality Guard")
+            return "pending_approval"
+
+    # #1 & #11 Auto Whisper Speech-to-Text + Bilingual Bangla/English SRT
     srt_path_str = job.srt_path
+    bangla_srt_content = ""
+    english_srt_content = ""
     if settings.enable_whisper_stt and not editor_text.strip() and video_path.is_file():
         await set_job_progress(redis, job_id, percent=15, stage="Transcribing audio (Whisper)")
         transcript = await transcribe_video(
@@ -233,9 +274,21 @@ async def process_video_job(ctx: dict[str, Any], job_id: str) -> str:
         if transcript and transcript.text:
             editor_text = transcript.text
             if transcript.srt_content:
+                bangla_srt_content = transcript.srt_content
                 srt_file = video_path.with_suffix(".srt")
                 srt_file.write_text(transcript.srt_content, encoding="utf-8")
                 srt_path_str = str(srt_file)
+                if settings.enable_bilingual_subtitles and transcript.segments:
+                    english_srt_content = await translate_segments_to_english_srt(
+                        transcript.segments,
+                        ai_provider=settings.ai_provider,
+                        ai_model=settings.ai_model,
+                        ai_api_key=settings.ai_api_key,
+                    )
+                    if english_srt_content:
+                        video_path.with_suffix(".en.srt").write_text(
+                            english_srt_content, encoding="utf-8"
+                        )
 
     # #2 Auto Thumbnail frame picker when thumbnail is missing
     thumb_path = Path(job.thumbnail_path) if job.thumbnail_path else None
@@ -255,12 +308,21 @@ async def process_video_job(ctx: dict[str, Any], job_id: str) -> str:
         if short_out is not None:
             shorts_path_str = str(short_out)
 
-    # Optional GPU hardware optimization for oversized 10-15 GB exports
+    # Optional Broadcast -14 LUFS Loudness Normalization (video stream copied, fast!)
     upload_video_path = video_path
-    if settings.enable_gpu_optimize and video_path.is_file():
+    if settings.enable_loudness_normalize and upload_video_path.is_file():
+        await set_job_progress(redis, job_id, percent=36, stage="Normalizing loudness (-14 LUFS)")
+        upload_video_path = await asyncio.to_thread(
+            normalize_broadcast_loudness,
+            upload_video_path,
+            video_path.with_suffix(".norm.mp4"),
+        )
+
+    # Optional GPU hardware optimization for oversized 10-15 GB exports
+    if settings.enable_gpu_optimize and upload_video_path.is_file():
         await set_job_progress(redis, job_id, percent=38, stage="GPU Optimizing large video")
         upload_video_path = optimize_video_for_upload(
-            video_path,
+            upload_video_path,
             video_path.with_suffix(".opt.mp4"),
             min_size_mb=settings.gpu_optimize_min_mb,
         )
@@ -364,6 +426,30 @@ async def process_video_job(ctx: dict[str, Any], job_id: str) -> str:
             else:
                 if outcome.remote_url:
                     uploaded_urls.append(f"{label}: {outcome.remote_url}")
+                # #11 Post-upload YouTube Bilingual SRT + Auto First Comment
+                if (
+                    isinstance(uploader, YouTubeUploader)
+                    and not settings.dry_run
+                    and outcome.remote_id
+                    and not outcome.remote_id.startswith("dryrun_")
+                ):
+                    try:
+                        yt_tok = await uploader._get_access_token()
+                        if bangla_srt_content or english_srt_content:
+                            await upload_bilingual_subtitles(
+                                access_token=yt_tok,
+                                video_id=outcome.remote_id,
+                                bangla_srt=bangla_srt_content,
+                                english_srt=english_srt_content,
+                            )
+                        if settings.youtube_first_comment_template.strip():
+                            await post_youtube_first_comment(
+                                access_token=yt_tok,
+                                video_id=outcome.remote_id,
+                                comment_text=settings.youtube_first_comment_template,
+                            )
+                    except (OSError, ValueError, RuntimeError) as exc:
+                        logger.warning("youtube_post_extras_failed", error=str(exc))
                 if platform not in recorded_platforms:
                     recorded_platforms.add(platform)
                     session.add(
@@ -450,10 +536,16 @@ async def process_video_job(ctx: dict[str, Any], job_id: str) -> str:
 
 
 async def worker_heartbeat(ctx: dict[str, Any]) -> None:
-    """Publish a live worker heartbeat every 15s into Redis for Health Check monitoring."""
+    """Publish a live worker + cluster node heartbeat every 15s into Redis."""
     redis = ctx.get("redis")
     if redis is not None:
+        settings = get_settings()
         await redis.set("nvp:heartbeat:worker", datetime.now(UTC).isoformat(), ex=45)
+        await publish_worker_heartbeat(
+            redis,
+            worker_name=settings.cluster_worker_name,
+            role=settings.cluster_role,
+        )
 
 
 async def startup(ctx: dict[str, Any]) -> None:
@@ -464,6 +556,11 @@ async def startup(ctx: dict[str, Any]) -> None:
     redis = ctx.get("redis")
     if redis is not None:
         await redis.set("nvp:heartbeat:worker", datetime.now(UTC).isoformat(), ex=45)
+        await publish_worker_heartbeat(
+            redis,
+            worker_name=settings.cluster_worker_name,
+            role=settings.cluster_role,
+        )
     logger.info("worker_started", environment=settings.environment, dry_run=settings.dry_run)
 
 

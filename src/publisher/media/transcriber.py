@@ -164,3 +164,76 @@ async def transcribe_video(
                 logger.warning("openai_whisper_failed", error=str(exc))
 
     return None
+
+
+async def translate_segments_to_english_srt(
+    segments: list[TranscriptSegment],
+    *,
+    ai_provider: str = "openai",
+    ai_model: str = "gpt-4o-mini",
+    ai_api_key: str = "",
+) -> str:
+    """Translate Bangla transcript segments to crisp broadcast English SRT preserving timestamps (#11)."""
+    if not segments or not ai_api_key or ai_provider == "disabled":
+        return ""
+
+    numbered = "\n".join(f"{i + 1}|||{s.text.strip()}" for i, s in enumerate(segments[:120]))
+    prompt = (
+        "Translate each numbered Bangla news subtitle line into concise, accurate English. "
+        "Keep the exact format `NUMBER|||ENGLISH TEXT`, one per line, with no extra commentary.\n\n"
+        + numbered
+    )
+
+    raw_reply = ""
+    try:
+        async with httpx.AsyncClient(timeout=35.0) as client:
+            if ai_provider == "openai":
+                resp = await client.post(
+                    "https://api.openai.com/v1/chat/completions",
+                    headers={"Authorization": f"Bearer {ai_api_key}"},
+                    json={
+                        "model": ai_model or "gpt-4o-mini",
+                        "temperature": 0.1,
+                        "messages": [{"role": "user", "content": prompt}],
+                    },
+                )
+                resp.raise_for_status()
+                raw_reply = str(resp.json()["choices"][0]["message"]["content"])
+            elif ai_provider == "gemini":
+                url = (
+                    f"https://generativelanguage.googleapis.com/v1beta/models/"
+                    f"{ai_model or 'gemini-2.0-flash'}:generateContent?key={ai_api_key}"
+                )
+                resp = await client.post(
+                    url,
+                    json={"contents": [{"parts": [{"text": prompt}]}]},
+                )
+                resp.raise_for_status()
+                raw_reply = str(
+                    resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+                )
+    except (httpx.HTTPError, KeyError, IndexError, ValueError) as exc:
+        logger.warning("english_srt_translation_failed", error=str(exc))
+        return ""
+
+    translated_map: dict[int, str] = {}
+    for line in raw_reply.splitlines():
+        if "|||" not in line:
+            continue
+        left, right = line.split("|||", 1)
+        idx_digits = "".join(ch for ch in left if ch.isdigit())
+        if idx_digits and right.strip():
+            translated_map[int(idx_digits)] = right.strip()
+
+    if not translated_map:
+        return ""
+
+    en_segments = [
+        TranscriptSegment(
+            start=seg.start,
+            end=seg.end,
+            text=translated_map.get(i + 1, seg.text),
+        )
+        for i, seg in enumerate(segments[:120])
+    ]
+    return build_srt(en_segments)

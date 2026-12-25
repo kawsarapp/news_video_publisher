@@ -82,8 +82,14 @@ class Settings(BaseSettings):
     enable_gpu_optimize: bool = False
     gpu_optimize_min_mb: int = Field(default=500, ge=50, le=20480)
     enable_compliance_approval: bool = True
+    enable_quality_guard: bool = True
+    enable_loudness_normalize: bool = False
+    enable_bilingual_subtitles: bool = True
     drip_interval_minutes: int = Field(default=0, ge=0, le=240)
     youtube_first_comment_template: str = ""
+    cluster_role: Literal["standalone", "master", "worker"] = "standalone"
+    cluster_worker_name: str = ""
+    enable_admin_2fa: bool = False
     dashboard_auth_enabled: bool = True
     dashboard_session_secret: str = "change-me-in-production"
 

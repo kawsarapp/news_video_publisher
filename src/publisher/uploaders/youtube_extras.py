@@ -107,3 +107,31 @@ async def upload_youtube_srt_caption(
     except httpx.HTTPError as exc:
         logger.warning("youtube_srt_upload_failed", video_id=video_id, error=str(exc))
         return False
+
+
+async def upload_bilingual_subtitles(
+    *,
+    access_token: str,
+    video_id: str,
+    bangla_srt: str,
+    english_srt: str = "",
+) -> dict[str, bool]:
+    """Upload Bangla (`bn`) and optional English (`en`) SRT caption tracks to YouTube (#11)."""
+    out: dict[str, bool] = {"bn": False, "en": False}
+    if bangla_srt.strip():
+        out["bn"] = await upload_youtube_srt_caption(
+            access_token=access_token,
+            video_id=video_id,
+            srt_content=bangla_srt,
+            language="bn",
+            name="Bangla (Auto)",
+        )
+    if english_srt.strip():
+        out["en"] = await upload_youtube_srt_caption(
+            access_token=access_token,
+            video_id=video_id,
+            srt_content=english_srt,
+            language="en",
+            name="English (Auto)",
+        )
+    return out

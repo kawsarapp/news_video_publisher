@@ -30,6 +30,7 @@ from publisher.config import Settings, get_settings
 from publisher.dashboard.accounts_routes import build_accounts_router
 from publisher.dashboard.analytics import compute_analytics, get_jobs_progress, mask_secret
 from publisher.dashboard.auth_routes import build_auth_router
+from publisher.dashboard.enterprise_routes import build_enterprise_router
 from publisher.dashboard.sla import compute_editor_sla_report
 from publisher.dashboard.thumb_routes import build_thumb_router
 from publisher.db.models import AuditLog, JobStatus, VideoJob
@@ -95,6 +96,10 @@ class CredentialsUpdateRequest(BaseModel):
     enable_r2_staging: bool | None = None
     r2_auto_delete_after_upload: bool | None = None
     enable_gpu_optimize: bool | None = None
+    enable_quality_guard: bool | None = None
+    enable_loudness_normalize: bool | None = None
+    enable_bilingual_subtitles: bool | None = None
+    youtube_first_comment_template: str | None = None
     telegram_bot_token: str | None = None
     telegram_admin_chat_id: str | None = None
     tiktok_access_token: str | None = None
@@ -169,6 +174,7 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
     app.include_router(build_accounts_router(settings_override))
     app.include_router(build_auth_router(settings_override))
     app.include_router(build_thumb_router(settings_override))
+    app.include_router(build_enterprise_router(settings_override))
 
     @app.get("/", response_class=HTMLResponse)
     async def index() -> str:
@@ -967,6 +973,10 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
             "enable_r2_staging": s.enable_r2_staging,
             "r2_auto_delete_after_upload": s.r2_auto_delete_after_upload,
             "enable_gpu_optimize": s.enable_gpu_optimize,
+            "enable_quality_guard": s.enable_quality_guard,
+            "enable_loudness_normalize": s.enable_loudness_normalize,
+            "enable_bilingual_subtitles": s.enable_bilingual_subtitles,
+            "youtube_first_comment_template": s.youtube_first_comment_template,
             "telegram_admin_chat_id": s.telegram_admin_chat_id,
             "telegram_bot_token_masked": mask_secret(s.telegram_bot_token),
             "tiktok_token_masked": mask_secret(s.tiktok_access_token),
@@ -993,6 +1003,10 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
             "enable_r2_staging": "ENABLE_R2_STAGING",
             "r2_auto_delete_after_upload": "R2_AUTO_DELETE_AFTER_UPLOAD",
             "enable_gpu_optimize": "ENABLE_GPU_OPTIMIZE",
+            "enable_quality_guard": "ENABLE_QUALITY_GUARD",
+            "enable_loudness_normalize": "ENABLE_LOUDNESS_NORMALIZE",
+            "enable_bilingual_subtitles": "ENABLE_BILINGUAL_SUBTITLES",
+            "youtube_first_comment_template": "YOUTUBE_FIRST_COMMENT_TEMPLATE",
             "telegram_bot_token": "TELEGRAM_BOT_TOKEN",
             "telegram_admin_chat_id": "TELEGRAM_ADMIN_CHAT_ID",
             "tiktok_access_token": "TIKTOK_ACCESS_TOKEN",

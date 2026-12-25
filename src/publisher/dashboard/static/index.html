@@ -257,6 +257,7 @@
     <div class="controls">
       <span id="user-role-pill" class="pill" style="cursor:pointer;" title="Click to Register / Login / Reset Password">admin</span>
       <button id="btn-auth-open" class="sm">Account / Login</button>
+      <button id="btn-check-update" class="sm">Check Updates</button>
       <button id="btn-health" class="primary">Health Check</button>
       <button id="btn-scan">Scan Inbox</button>
       <button id="btn-backup">Backup DB → R2</button>
@@ -267,6 +268,15 @@
   </header>
 
   <main>
+    <div id="update-banner" class="alert-banner" style="background:rgba(59,130,246,.15); border-color:rgba(59,130,246,.55); color:#bfdbfe;">
+      <span id="update-banner-text">New version available!</span>
+      <div style="display:flex; gap:8px; align-items:center;">
+        <a id="update-download-link" href="https://github.com/kawsarapp/news_video_publisher/releases" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">
+          <button type="button" class="sm primary">Download Latest (.exe / Release)</button>
+        </a>
+        <button type="button" id="btn-apply-git-update" class="sm success">Git Auto-Update</button>
+      </div>
+    </div>
     <div id="offline-banner" class="alert-banner">
       <span id="offline-banner-text">Database or Redis is offline.</span>
       <div style="display:flex; gap:8px;">
@@ -608,6 +618,24 @@
           </table>
         </div>
       </section>
+      <section class="card" style="margin-top:16px;">
+        <div class="section-head">
+          <h2>YouTube Daily Quota Auto-Pool (500–700+ Videos/Day Failover)</h2>
+          <span id="yt-pool-capacity-pill" class="pill ok">Pool: 0 units/day</span>
+        </div>
+        <p class="muted" style="font-size:0.8rem; margin-top:0;">
+          একাধিক Google Cloud OAuth প্রজেক্টের <span class="mono">client_secret_*.json</span> যোগ করে রাখলে একটি প্রজেক্টের দৈনিক কোটা (10,000 units) শেষ হলেই অটোমেটিক পরের প্রজেক্টে সুইচ করবে।
+        </p>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px; align-items:center;">
+          <input id="yt-pool-name" type="text" style="min-width:160px;" placeholder="Project Label (e.g. yt_pool_2)" />
+          <input id="yt-pool-limit" type="number" min="1600" max="1000000" value="10000" style="width:120px;" title="Daily Quota Units" />
+          <input id="yt-pool-file" type="file" accept=".json" style="flex:1; min-width:190px;" />
+          <button type="button" id="btn-yt-pool-add" class="primary inline-ctrl">Add Pool Project</button>
+        </div>
+        <div id="yt-pool-list" class="log-list" style="max-height:170px;">
+          <div class="muted">No extra quota pool projects added yet.</div>
+        </div>
+      </section>
     </div>
 
     <!-- TAB 3: ANALYTICS & QUOTA -->
@@ -637,11 +665,45 @@
         </section>
       </div>
 
-      <section class="card">
+      <section class="card" style="margin-bottom:16px;">
         <div class="section-head">
           <h2>Playlist / Category Distribution (Last 7 Days)</h2>
         </div>
         <div id="an-playlists" class="badges"></div>
+      </section>
+
+      <section class="card">
+        <div class="section-head">
+          <h2>Editor Performance Leaderboard &amp; Daily Newsroom Report</h2>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            <select id="report-days-select" class="inline-ctrl" style="padding:5px 8px; font-size:0.76rem;">
+              <option value="1">Today (24h)</option>
+              <option value="7" selected>Last 7 Days</option>
+              <option value="30">Last 30 Days</option>
+            </select>
+            <button type="button" id="btn-export-editors-csv" class="sm">⬇ Export Excel CSV</button>
+            <button type="button" id="btn-send-report-tg" class="sm primary">Send to Telegram</button>
+          </div>
+        </div>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>Editor / Desk</th>
+                <th>Total</th>
+                <th>Completed</th>
+                <th>Failed / Rejected</th>
+                <th>Success %</th>
+                <th>Breaking</th>
+                <th>Volume (MB)</th>
+                <th>Live Views</th>
+              </tr>
+            </thead>
+            <tbody id="editors-report-tbody">
+              <tr><td colspan="8" class="muted">Loading editor performance...</td></tr>
+            </tbody>
+          </table>
+        </div>
       </section>
     </div>
 
@@ -785,6 +847,40 @@
           </section>
         </div>
 
+        <section class="card" style="margin-top:16px;">
+          <div class="section-head">
+            <h2>Broadcast Quality Guard, Bilingual Subtitles &amp; Auto First Comment</h2>
+            <span class="pill ok">Windows &amp; Linux</span>
+          </div>
+          <div class="form-grid">
+            <div>
+              <label class="kpi-label" for="cfg-quality-guard">Pre-Upload Broadcast Quality Guard (Black/Silent/Frozen)</label>
+              <select id="cfg-quality-guard">
+                <option value="true">ON (Hold broken/muted renders for approval)</option>
+                <option value="false">OFF</option>
+              </select>
+            </div>
+            <div>
+              <label class="kpi-label" for="cfg-loudness-norm">Broadcast Loudness Normalization (-14 LUFS)</label>
+              <select id="cfg-loudness-norm">
+                <option value="false">OFF (Fastest — zero audio re-encode)</option>
+                <option value="true">ON (Normalize audio to -14 LUFS, video copy)</option>
+              </select>
+            </div>
+            <div>
+              <label class="kpi-label" for="cfg-bilingual-srt">Bilingual Subtitles (Bangla + English SRT on YouTube)</label>
+              <select id="cfg-bilingual-srt">
+                <option value="true">ON (Upload BN + EN Captions)</option>
+                <option value="false">OFF</option>
+              </select>
+            </div>
+            <div>
+              <label class="kpi-label" for="cfg-yt-first-comment">YouTube Auto First Comment (Optional CTA / Portal Link)</label>
+              <input id="cfg-yt-first-comment" type="text" placeholder="সর্বশেষ সংবাদ পেতে সাবস্ক্রাইব করুন এবং আমাদের ওয়েবসাইট ভিজিট করুন!" />
+            </div>
+          </div>
+        </section>
+
         <div style="margin-top:14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
           <span class="muted" style="font-size:0.8rem;">All credentials are stored strictly in local gitignored `.env` and never returned in plaintext.</span>
           <button type="submit" class="primary">Save All API Settings</button>
@@ -861,6 +957,58 @@
             <span class="muted" style="font-size:0.75rem;">Auto-refresh: 3s</span>
           </div>
           <div id="log-list" class="log-list"></div>
+        </section>
+      </div>
+
+      <div class="grid-2" style="margin-top:16px;">
+        <section class="card">
+          <div class="section-head">
+            <h2>Multi-PC Cluster &amp; 24/7 Boot Auto-Start</h2>
+            <span id="cluster-role-pill" class="pill ok">standalone</span>
+          </div>
+          <div id="cluster-info-line" class="muted mono" style="font-size:0.78rem; margin-bottom:10px;">Detecting LAN IP...</div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;">
+            <button type="button" id="btn-autostart-on" class="sm success">Enable Auto-Start on Boot (Win/Linux)</button>
+            <button type="button" id="btn-autostart-off" class="sm">Disable Auto-Start</button>
+          </div>
+          <div class="kpi-label">Connected Uploader Worker PCs (Live Heartbeats)</div>
+          <div id="cluster-workers-list" class="log-list" style="max-height:130px; margin:6px 0 12px;">
+            <div class="muted">Loading workers...</div>
+          </div>
+          <div style="border-top:1px solid var(--border); padding-top:10px;">
+            <div class="kpi-label">Join Another PC as Helper Uploader Worker (Office LAN)</div>
+            <div class="form-grid" style="margin-top:6px;">
+              <input id="cluster-master-ip" type="text" placeholder="Master PC LAN IP (e.g. 192.168.1.10)" />
+              <input id="cluster-worker-name" type="text" placeholder="This PC Name (e.g. UploadPC-2)" />
+              <input id="cluster-db-pass" type="password" placeholder="Master DB Password (default: db)" autocomplete="off" />
+              <input id="cluster-share-dir" type="text" placeholder="Shared LAN Folder (e.g. \\192.168.1.50\Exports)" />
+            </div>
+            <div style="margin-top:8px; display:flex; justify-content:flex-end;">
+              <button type="button" id="btn-cluster-join" class="sm primary">Save Helper Worker Config</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="section-head">
+            <h2>Admin 2FA Security (Authenticator App / Telegram OTP)</h2>
+            <span id="twofa-status-pill" class="pill warn">2FA: OFF</span>
+          </div>
+          <p class="muted" style="font-size:0.79rem; margin-top:0;">
+            2FA চালু থাকলে Emergency Takedown সহ গুরুত্বপূর্ণ অ্যাডমিন অ্যাকশনের আগে ৬-ডিজিটের OTP কোড লাগবে।
+          </p>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+            <button type="button" id="btn-2fa-setup-totp" class="sm primary">Setup Authenticator App (TOTP)</button>
+            <button type="button" id="btn-2fa-setup-tg" class="sm">Setup Telegram OTP</button>
+            <button type="button" id="btn-2fa-disable" class="sm danger">Disable 2FA</button>
+          </div>
+          <div id="twofa-setup-panel" style="display:none; border-top:1px solid var(--border); padding-top:10px;">
+            <pre id="twofa-secret-box" class="json-box" style="margin-bottom:8px;"></pre>
+            <div style="display:flex; gap:8px; align-items:center;">
+              <input id="twofa-verify-code" type="text" maxlength="6" placeholder="Enter 6-digit code" style="max-width:180px;" />
+              <button type="button" id="btn-2fa-verify" class="sm success">Verify &amp; Enable 2FA</button>
+            </div>
+          </div>
         </section>
       </div>
     </div>
@@ -1107,7 +1255,11 @@ nvp cleanup --hours 24  # পুরোনো Completed ফাইল ক্লি
         <pre id="modal-uploads" class="json-box"></pre>
       </div>
       <div class="modal-footer">
-        <button type="button" id="btn-delete-job" class="danger sm">Delete Job</button>
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          <button type="button" id="btn-delete-job" class="danger sm">Delete Record</button>
+          <button type="button" id="btn-takedown-private" class="danger sm">🚨 Emergency Private (YT+FB)</button>
+          <button type="button" id="btn-takedown-delete" class="danger sm">🚨 Delete Live Video</button>
+        </div>
         <div style="display:flex; gap:8px;">
           <button type="button" id="btn-save-seo" class="primary">Save SEO</button>
           <button type="button" id="btn-save-retry" class="success">Save &amp; Re-Upload</button>
@@ -1863,6 +2015,10 @@ nvp cleanup --hours 24  # পুরোনো Completed ফাইল ক্লি
       document.getElementById("cfg-r2-enable").value = c.enable_r2_staging ? "true" : "false";
       document.getElementById("cfg-r2-autodel").value = c.r2_auto_delete_after_upload ? "true" : "false";
       document.getElementById("cfg-gpu-opt").value = c.enable_gpu_optimize ? "true" : "false";
+      document.getElementById("cfg-quality-guard").value = c.enable_quality_guard !== false ? "true" : "false";
+      document.getElementById("cfg-loudness-norm").value = c.enable_loudness_normalize ? "true" : "false";
+      document.getElementById("cfg-bilingual-srt").value = c.enable_bilingual_subtitles !== false ? "true" : "false";
+      document.getElementById("cfg-yt-first-comment").value = c.youtube_first_comment_template || "";
       document.getElementById("mask-r2-ak").textContent = c.r2_access_key_masked ? "(" + c.r2_access_key_masked + ")" : "";
       document.getElementById("mask-r2-sk").textContent = c.r2_secret_key_masked ? "(" + c.r2_secret_key_masked + ")" : "";
 
@@ -1897,6 +2053,10 @@ nvp cleanup --hours 24  # পুরোনো Completed ফাইল ক্লি
         enable_r2_staging: document.getElementById("cfg-r2-enable").value === "true",
         r2_auto_delete_after_upload: document.getElementById("cfg-r2-autodel").value === "true",
         enable_gpu_optimize: document.getElementById("cfg-gpu-opt").value === "true",
+        enable_quality_guard: document.getElementById("cfg-quality-guard").value === "true",
+        enable_loudness_normalize: document.getElementById("cfg-loudness-norm").value === "true",
+        enable_bilingual_subtitles: document.getElementById("cfg-bilingual-srt").value === "true",
+        youtube_first_comment_template: document.getElementById("cfg-yt-first-comment").value,
         telegram_admin_chat_id: document.getElementById("cfg-tg-chat").value || null,
         telegram_bot_token: document.getElementById("cfg-tg-token").value || null,
         tiktok_access_token: document.getElementById("cfg-tiktok").value || null,
@@ -2306,6 +2466,24 @@ nvp cleanup --hours 24  # পুরোনো Completed ফাইল ক্লি
           refreshAccounts();
         };
         tdAct.appendChild(toggleBtn);
+        if (a.platform === "youtube") {
+          const plBtn = document.createElement("button");
+          plBtn.className = "sm primary";
+          plBtn.style.marginLeft = "6px";
+          plBtn.textContent = "Sync Playlists";
+          plBtn.onclick = () =>
+            runButtonAction(plBtn, "Syncing...", async () => {
+              const r = await fetch("/api/accounts/" + encodeURIComponent(a.id) + "/sync-playlists", { method: "POST" });
+              const d = await r.json();
+              if (!r.ok) throw new Error(d.detail || "Playlist sync failed");
+              showToast(
+                "Playlists synced (" + d.mapped_count + " mapped, " + (d.created || []).length + " auto-created)!",
+                "success",
+                5000
+              );
+            });
+          tdAct.appendChild(plBtn);
+        }
         tdAct.appendChild(delBtn);
 
         tr.appendChild(tdPlat);
@@ -3137,8 +3315,337 @@ nvp cleanup --hours 24  # পুরোনো Completed ফাইল ক্লি
     }
     document.getElementById("btn-check-prereqs").onclick = refreshPrereqs;
 
+    // ==================== ENTERPRISE v1.4.0 HANDLERS ====================
+    async function refreshYouTubePool() {
+      const res = await fetch("/api/youtube-pool");
+      if (!res.ok) return;
+      const d = await res.json();
+      const capPill = document.getElementById("yt-pool-capacity-pill");
+      if (capPill) capPill.textContent = "Pool: " + (d.total_daily_capacity || 0) + " units/day";
+      const list = document.getElementById("yt-pool-list");
+      if (!list) return;
+      list.textContent = "";
+      if (!d.items || !d.items.length) {
+        const empty = document.createElement("div");
+        empty.className = "muted";
+        empty.textContent = "No extra YouTube OAuth pool projects added yet.";
+        list.appendChild(empty);
+        return;
+      }
+      for (const p of d.items) {
+        const row = document.createElement("div");
+        row.className = "log-item";
+        row.style.display = "flex";
+        row.style.justifyContent = "space-between";
+        row.style.alignItems = "center";
+        row.style.gap = "8px";
+        const span = document.createElement("span");
+        span.textContent =
+          p.name + " • Used: " + p.used_units_today + " / " + p.daily_limit_units +
+          " units" + (p.last_error ? " • Error: " + p.last_error : "");
+        const rmBtn = document.createElement("button");
+        rmBtn.type = "button";
+        rmBtn.className = "sm danger";
+        rmBtn.textContent = "Remove";
+        rmBtn.onclick = async () => {
+          await fetch("/api/youtube-pool/" + encodeURIComponent(p.id), { method: "DELETE" });
+          showToast("Removed quota pool project: " + p.name, "warn");
+          refreshYouTubePool();
+        };
+        row.appendChild(span);
+        row.appendChild(rmBtn);
+        list.appendChild(row);
+      }
+    }
+
+    document.getElementById("btn-yt-pool-add").onclick = () => {
+      const nameVal = document.getElementById("yt-pool-name").value.trim();
+      const limitVal = document.getElementById("yt-pool-limit").value || "10000";
+      const fi = document.getElementById("yt-pool-file");
+      if (!nameVal || !fi.files.length) {
+        showToast("Enter a project label and select its client_secret_*.json file.", "warn");
+        return;
+      }
+      runButtonAction(document.getElementById("btn-yt-pool-add"), "Adding...", async () => {
+        const fd = new FormData();
+        fd.append("name", nameVal);
+        fd.append("daily_limit_units", limitVal);
+        fd.append("file", fi.files[0]);
+        const r = await fetch("/api/youtube-pool/add", { method: "POST", body: fd });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.detail || "Failed to add pool project");
+        document.getElementById("yt-pool-name").value = "";
+        fi.value = "";
+        showToast("Added YouTube Quota Pool project: " + d.name, "success");
+        refreshYouTubePool();
+      });
+    };
+
+    async function refreshEditorReports() {
+      const days = document.getElementById("report-days-select").value || "7";
+      const res = await fetch("/api/reports/editors?days=" + encodeURIComponent(days));
+      if (!res.ok) return;
+      const d = await res.json();
+      const tbody = document.getElementById("editors-report-tbody");
+      if (!tbody) return;
+      tbody.textContent = "";
+      if (!d.editors || !d.editors.length) {
+        const tr = document.createElement("tr");
+        const td = document.createElement("td");
+        td.colSpan = 8;
+        td.className = "muted";
+        td.textContent = "No editor uploads recorded in this period.";
+        tr.appendChild(td);
+        tbody.appendChild(tr);
+        return;
+      }
+      for (const ed of d.editors) {
+        const tr = document.createElement("tr");
+        const cells = [
+          ed.editor,
+          String(ed.total),
+          String(ed.completed),
+          String(ed.failed),
+          ed.success_rate_pct + "%",
+          String(ed.breaking),
+          ed.total_mb + " MB",
+          String(ed.total_views),
+        ];
+        for (const val of cells) {
+          const td = document.createElement("td");
+          td.textContent = val;
+          tr.appendChild(td);
+        }
+        tbody.appendChild(tr);
+      }
+    }
+    document.getElementById("report-days-select").onchange = refreshEditorReports;
+    document.getElementById("btn-export-editors-csv").onclick = () => {
+      const days = document.getElementById("report-days-select").value || "7";
+      window.location.href = "/api/reports/editors.csv?days=" + encodeURIComponent(days);
+      showToast("Downloading Excel-compatible Editor Report CSV...", "info", 2400);
+    };
+    document.getElementById("btn-send-report-tg").onclick = () =>
+      runButtonAction(document.getElementById("btn-send-report-tg"), "Sending...", async () => {
+        const days = document.getElementById("report-days-select").value || "1";
+        const r = await fetch("/api/reports/send-telegram?days=" + encodeURIComponent(days), { method: "POST" });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.detail || "Telegram report failed");
+        showToast("Daily newsroom report delivered to Admin Telegram!", "success");
+      });
+
+    async function runEmergencyTakedown(mode, btn) {
+      const jobId = document.getElementById("edit-job-id").value;
+      if (!jobId) return;
+      if (!window.confirm("EMERGENCY TAKEDOWN (" + mode.toUpperCase() + ") on YouTube & Facebook? Continue?")) {
+        showToast("Emergency takedown cancelled.", "warn");
+        return;
+      }
+      let otpCode = "";
+      const stRes = await fetch("/api/security/2fa/status");
+      if (stRes.ok) {
+        const st = await stRes.json();
+        if (st.is_enabled) {
+          if (st.method === "telegram") {
+            await fetch("/api/security/2fa/send-otp", { method: "POST" });
+          }
+          otpCode = window.prompt("Admin 2FA enabled (" + st.method.toUpperCase() + "). Enter 6-digit verification code:") || "";
+          if (!otpCode.trim()) { showToast("2FA code required.", "warn"); return; }
+        }
+      }
+      await runButtonAction(btn, "Executing Takedown...", async () => {
+        const r = await fetch("/api/jobs/" + encodeURIComponent(jobId) + "/takedown", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mode, otp_code: otpCode }),
+        });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.detail || "Takedown failed");
+        document.getElementById("job-modal").classList.remove("open");
+        showToast("Emergency " + mode.toUpperCase() + " completed across " + (d.results || []).length + " platform(s)!", "warn", 6000);
+        refreshAll();
+      });
+    }
+    document.getElementById("btn-takedown-private").onclick = () =>
+      runEmergencyTakedown("private", document.getElementById("btn-takedown-private"));
+    document.getElementById("btn-takedown-delete").onclick = () =>
+      runEmergencyTakedown("delete", document.getElementById("btn-takedown-delete"));
+
+    async function refreshClusterStatus() {
+      const res = await fetch("/api/cluster/status");
+      if (!res.ok) return;
+      const d = await res.json();
+      const rolePill = document.getElementById("cluster-role-pill");
+      if (rolePill) rolePill.textContent = "Role: " + (d.role || "standalone");
+      const info = document.getElementById("cluster-info-line");
+      if (info) info.textContent = "This PC LAN IP: " + d.lan_ip + " • Postgres: " + d.pg_port + " • Redis: " + d.redis_port;
+      const box = document.getElementById("cluster-workers-list");
+      if (!box) return;
+      box.textContent = "";
+      if (!d.workers || !d.workers.length) {
+        const m = document.createElement("div");
+        m.className = "muted";
+        m.textContent = "No active worker heartbeats reported yet.";
+        box.appendChild(m);
+        return;
+      }
+      for (const w of d.workers) {
+        const item = document.createElement("div");
+        item.className = "log-item";
+        item.textContent =
+          w.worker_name + " [" + w.os + " • " + w.gpu_encoder + "] • LAN: " +
+          w.lan_ip + " • Role: " + w.role;
+        box.appendChild(item);
+      }
+    }
+
+    document.getElementById("btn-autostart-on").onclick = () =>
+      runButtonAction(document.getElementById("btn-autostart-on"), "Enabling...", async () => {
+        const r = await fetch("/api/system/autostart", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ enable: true }),
+        });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.detail || "Auto-start failed");
+        showToast("Boot Auto-Start enabled (" + d.os + ")!", "success", 4500);
+      });
+
+    document.getElementById("btn-autostart-off").onclick = () =>
+      runButtonAction(document.getElementById("btn-autostart-off"), "Disabling...", async () => {
+        const r = await fetch("/api/system/autostart", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ enable: false }),
+        });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.detail || "Disable failed");
+        showToast("Boot Auto-Start disabled (" + d.os + ").", "warn", 4000);
+      });
+
+    document.getElementById("btn-cluster-join").onclick = () => {
+      const ip = document.getElementById("cluster-master-ip").value.trim();
+      if (!ip) { showToast("Enter Master PC LAN IP first.", "warn"); return; }
+      runButtonAction(document.getElementById("btn-cluster-join"), "Saving...", async () => {
+        const r = await fetch("/api/cluster/join", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            master_ip: ip,
+            worker_name: document.getElementById("cluster-worker-name").value.trim(),
+            db_password: document.getElementById("cluster-db-pass").value || "db",
+            shared_inbox_dir: document.getElementById("cluster-share-dir").value.trim(),
+          }),
+        });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.detail || "Cluster join failed");
+        showToast("Helper Worker config saved! Restart services to join Master " + d.master_ip, "success", 5500);
+        refreshClusterStatus();
+      });
+    };
+
+    async function refresh2FAStatus() {
+      const r = await fetch("/api/security/2fa/status");
+      if (!r.ok) return;
+      const d = await r.json();
+      const pill = document.getElementById("twofa-status-pill");
+      if (pill) {
+        pill.textContent = d.is_enabled ? "2FA: ON (" + d.method.toUpperCase() + ")" : "2FA: OFF";
+        pill.className = "pill " + (d.is_enabled ? "ok" : "warn");
+      }
+    }
+
+    async function start2FASetup(method, btn) {
+      await runButtonAction(btn, "Setting up...", async () => {
+        const r = await fetch("/api/security/2fa/setup", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ method }),
+        });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.detail || "2FA setup failed");
+        const panel = document.getElementById("twofa-setup-panel");
+        const box = document.getElementById("twofa-secret-box");
+        if (method === "off") {
+          panel.style.display = "none";
+          showToast("Admin 2FA disabled.", "warn");
+          refresh2FAStatus();
+          return;
+        }
+        panel.style.display = "block";
+        if (method === "totp") {
+          box.textContent =
+            "Add this Secret Key to Google Authenticator / Authy:\n\n" +
+            "Secret: " + d.secret + "\n" +
+            "URI   : " + d.otpauth_uri;
+          showToast("TOTP Secret generated! Enter the 6-digit code from your app to activate.", "info", 5500);
+        } else {
+          box.textContent = d.local_otp_preview
+            ? "Telegram not configured — local test OTP: " + d.local_otp_preview
+            : "6-digit verification OTP sent to Admin Telegram!";
+          showToast("Telegram OTP generated! Enter the 6-digit code below.", "info", 5000);
+        }
+      });
+    }
+    document.getElementById("btn-2fa-setup-totp").onclick = () =>
+      start2FASetup("totp", document.getElementById("btn-2fa-setup-totp"));
+    document.getElementById("btn-2fa-setup-tg").onclick = () =>
+      start2FASetup("telegram", document.getElementById("btn-2fa-setup-tg"));
+    document.getElementById("btn-2fa-disable").onclick = () =>
+      start2FASetup("off", document.getElementById("btn-2fa-disable"));
+    document.getElementById("btn-2fa-verify").onclick = () => {
+      const code = document.getElementById("twofa-verify-code").value.trim();
+      if (code.length < 6) { showToast("Enter the 6-digit verification code.", "warn"); return; }
+      runButtonAction(document.getElementById("btn-2fa-verify"), "Verifying...", async () => {
+        const r = await fetch("/api/security/2fa/verify-enable", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ code }),
+        });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.detail || "Invalid code");
+        document.getElementById("twofa-verify-code").value = "";
+        document.getElementById("twofa-setup-panel").style.display = "none";
+        showToast("Admin 2FA is now ACTIVE (" + d.method.toUpperCase() + ")!", "success", 5000);
+        refresh2FAStatus();
+      });
+    };
+
+    async function checkSystemUpdates(forceCheck = false) {
+      const res = await fetch("/api/system/check-update?force=" + (forceCheck ? "true" : "false"));
+      if (!res.ok) return;
+      const d = await res.json();
+      const banner = document.getElementById("update-banner");
+      const text = document.getElementById("update-banner-text");
+      const link = document.getElementById("update-download-link");
+      if (d.update_available) {
+        banner.classList.add("open");
+        text.textContent =
+          "New version v" + d.latest_version + " available (current: v" + d.current_version + ")!";
+        link.href = (d.os === "Windows" && d.windows_exe_url) ? d.windows_exe_url : d.release_url;
+        if (forceCheck) showToast("Update v" + d.latest_version + " is available!", "info", 4500);
+      } else {
+        banner.classList.remove("open");
+        if (forceCheck) showToast("You are already on the latest version (v" + d.current_version + ")!", "success", 3500);
+      }
+    }
+    document.getElementById("btn-check-update").onclick = () =>
+      runButtonAction(document.getElementById("btn-check-update"), "Checking...", () => checkSystemUpdates(true));
+    document.getElementById("btn-apply-git-update").onclick = () =>
+      runButtonAction(document.getElementById("btn-apply-git-update"), "Updating...", async () => {
+        const r = await fetch("/api/system/apply-update", { method: "POST" });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.detail || "Git update failed");
+        showToast(d.message || "Updated cleanly!", "success", 5500);
+      });
+
     checkAuthSession();
     refreshPrereqs();
+    refreshYouTubePool();
+    refreshEditorReports();
+    refreshClusterStatus();
+    refresh2FAStatus();
+    checkSystemUpdates(false);
     refreshAll();
     configureAutoRefresh(3000);
   </script>

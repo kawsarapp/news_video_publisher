@@ -220,3 +220,39 @@ class DashboardUser(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, nullable=False
     )
+
+
+class YouTubeQuotaProject(Base):
+    """Multi-project Google Cloud OAuth quota pool for 500-700+ videos/day failover."""
+
+    __tablename__ = "youtube_quota_projects"
+
+    id: Mapped[str] = mapped_column(
+        String(36), primary_key=True, default=lambda: str(uuid.uuid4())
+    )
+    name: Mapped[str] = mapped_column(String(120), unique=True, nullable=False)
+    secret_path: Mapped[str] = mapped_column(Text, nullable=False)
+    daily_limit_units: Mapped[int] = mapped_column(Integer, default=10000, nullable=False)
+    used_units_today: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    quota_date: Mapped[str] = mapped_column(String(16), default="", nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, nullable=False
+    )
+
+
+class AdminTwoFactorConfig(Base):
+    """Admin 2FA configuration (Pure-Python TOTP Authenticator App or Telegram 6-Digit OTP)."""
+
+    __tablename__ = "admin_two_factor_config"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    is_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    method: Mapped[str] = mapped_column(String(20), default="off", nullable=False)  # off | totp | telegram
+    totp_secret: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    otp_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    otp_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False
+    )

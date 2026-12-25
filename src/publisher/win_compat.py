@@ -4,11 +4,40 @@ from __future__ import annotations
 
 import os
 import shutil
+import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 _WIN_LONG_PATH_THRESHOLD = 240
+_CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+
+
+def run_subprocess_safe(
+    cmd: list[str],
+    *,
+    timeout: int = 120,
+    cwd: str | Path | None = None,
+    input_text: str | None = None,
+    text: bool = True,
+) -> subprocess.CompletedProcess[Any]:
+    """Run an external tool cleanly on Windows & Linux (UTF-8, zero flashing CMD windows)."""
+    kwargs: dict[str, Any] = {
+        "capture_output": True,
+        "timeout": timeout,
+    }
+    if cwd is not None:
+        kwargs["cwd"] = str(cwd)
+    if input_text is not None:
+        kwargs["input"] = input_text
+    if text:
+        kwargs["text"] = True
+        kwargs["encoding"] = "utf-8"
+        kwargs["errors"] = "replace"
+    if sys.platform == "win32":
+        kwargs["creationflags"] = _CREATE_NO_WINDOW
+    return subprocess.run(cmd, check=False, **kwargs)
 
 
 def win_long_path(path: Path, *, platform: str | None = None) -> Path:
