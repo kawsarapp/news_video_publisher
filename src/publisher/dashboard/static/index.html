@@ -624,8 +624,17 @@
           <span id="yt-pool-capacity-pill" class="pill ok">Pool: 0 units/day</span>
         </div>
         <p class="muted" style="font-size:0.8rem; margin-top:0;">
-          একাধিক Google Cloud OAuth প্রজেক্টের <span class="mono">client_secret_*.json</span> যোগ করে রাখলে একটি প্রজেক্টের দৈনিক কোটা (10,000 units) শেষ হলেই অটোমেটিক পরের প্রজেক্টে সুইচ করবে।
+          একাধিক Google Cloud OAuth প্রজেক্টের <span class="mono">client_secret_*.json</span> যোগ করে রাখলে একটি প্রজেক্টের দৈনিক কোটা (10,000 units ≈ ৬ ভিডিও) শেষ হলেই অটোমেটিক পরের প্রজেক্টে সুইচ করবে।
         </p>
+        <details style="margin-bottom:10px; background:var(--panel-2); border:1px solid var(--border); border-radius:8px; padding:8px 12px; font-size:0.78rem;">
+          <summary style="cursor:pointer; font-weight:600; color:#93c5fd;">❓ কীভাবে YouTube Daily Quota Auto-Pool সেটআপ করবেন? (৪ ধাপে)</summary>
+          <div class="muted" style="margin-top:6px; line-height:1.6;">
+            <strong>ধাপ ১:</strong> Google Cloud Console-এ যান এবং নতুন একটি প্রজেক্ট তৈরি করুন (যেমন <span class="mono">News-Pool-2</span>)।<br/>
+            <strong>ধাপ ২:</strong> <strong>APIs &amp; Services → Library</strong> থেকে <strong>YouTube Data API v3</strong> এনাবল করুন।<br/>
+            <strong>ধাপ ৩:</strong> <strong>Credentials → Create OAuth Client ID (Desktop App)</strong> বানিয়ে <span class="mono">client_secret_*.json</span> ডাউনলোড করুন।<br/>
+            <strong>ধাপ ৪:</strong> নিচে নাম দিন (যেমন <span class="mono">pool_2</span>), কোটা দিন (<span class="mono">10000</span>), JSON ফাইল সিলেক্ট করে <strong>Add Pool Project</strong> ক্লিক করুন। প্রতিটি প্রজেক্ট +১০,০০০ কোটা যোগ করবে!
+          </div>
+        </details>
         <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px; align-items:center;">
           <input id="yt-pool-name" type="text" style="min-width:160px;" placeholder="Project Label (e.g. yt_pool_2)" />
           <input id="yt-pool-limit" type="number" min="1600" max="1000000" value="10000" style="width:120px;" title="Daily Quota Units" />
@@ -977,6 +986,13 @@
           </div>
           <div style="border-top:1px solid var(--border); padding-top:10px;">
             <div class="kpi-label">Join Another PC as Helper Uploader Worker (Office LAN)</div>
+            <details style="margin:6px 0 8px; background:var(--panel-2); border:1px solid var(--border); border-radius:8px; padding:7px 10px; font-size:0.76rem;">
+              <summary style="cursor:pointer; font-weight:600; color:#93c5fd;">❓ কীভাবে ২য়/৩য় পিসি Helper Worker হিসেবে যোগ করবেন?</summary>
+              <div class="muted" style="margin-top:5px; line-height:1.55;">
+                <strong>১) Master PC-তে:</strong> <span class="mono">docker compose -f docker-compose.master-lan.yml up -d</span> চালান এবং উপরের <strong>This PC LAN IP</strong> কপি করুন।<br/>
+                <strong>২) Helper PC-তে:</strong> নিচে Master PC-র LAN IP ও অফিসের Common Share পাথ (<span class="mono">\\192.168.1.50\Exports</span>) দিয়ে <strong>Save Helper Worker Config</strong> ক্লিক করে সার্ভিস রিস্টার্ট দিন।
+              </div>
+            </details>
             <div class="form-grid" style="margin-top:6px;">
               <input id="cluster-master-ip" type="text" placeholder="Master PC LAN IP (e.g. 192.168.1.10)" />
               <input id="cluster-worker-name" type="text" placeholder="This PC Name (e.g. UploadPC-2)" />
@@ -997,6 +1013,13 @@
           <p class="muted" style="font-size:0.79rem; margin-top:0;">
             2FA চালু থাকলে Emergency Takedown সহ গুরুত্বপূর্ণ অ্যাডমিন অ্যাকশনের আগে ৬-ডিজিটের OTP কোড লাগবে।
           </p>
+          <details style="margin-bottom:10px; background:var(--panel-2); border:1px solid var(--border); border-radius:8px; padding:7px 10px; font-size:0.76rem;">
+            <summary style="cursor:pointer; font-weight:600; color:#93c5fd;">❓ কীভাবে Admin 2FA চালু করবেন?</summary>
+            <div class="muted" style="margin-top:5px; line-height:1.55;">
+              <strong>Authenticator App (TOTP):</strong> নিচে <strong>Setup Authenticator App</strong> ক্লিক করুন → দেখানো Secret Key-টি আপনার মোবাইলের Google Authenticator / Authy অ্যাপে অ্যাড করুন → অ্যাপের ৬-ডিজিট কোড দিয়ে <strong>Verify &amp; Enable 2FA</strong> দিন।<br/>
+              <strong>Telegram OTP:</strong> <strong>Setup Telegram OTP</strong> ক্লিক করলে Admin Telegram-এ ৬-ডিজিটের কোড যাবে, সেটা দিয়ে Verify করুন।
+            </div>
+          </details>
           <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
             <button type="button" id="btn-2fa-setup-totp" class="sm primary">Setup Authenticator App (TOTP)</button>
             <button type="button" id="btn-2fa-setup-tg" class="sm">Setup Telegram OTP</button>
@@ -1094,7 +1117,7 @@
         </div>
         <div id="prereqs-badges" class="badges" style="margin-bottom:8px;"></div>
         <div id="prereqs-hint" class="muted" style="font-size:0.8rem;">
-          Windows-এ কোনো টুল মিসিং থাকলে প্রজেক্ট ফোল্ডারের <span class="mono">install_windows_prereqs.bat</span> ডাবল-ক্লিক করলেই সব অটো ইনস্টল হয়ে যাবে।
+          Windows-এ কোনো টুল মিসিং থাকলে প্রজেক্ট ফোল্ডারের <span class="mono">1_Install_Windows_Tools.bat</span> ডাবল-ক্লিক করলেই সব অটো ইনস্টল হয়ে যাবে (অথবা GitHub Releases থেকে <span class="mono">.exe</span> ইনস্টলার চালান)।
         </div>
       </section>
 
@@ -1196,6 +1219,50 @@
 nvp check-youtube       # YouTube চ্যানেল চেক
 nvp check-r2            # Cloudflare R2 চেক
 nvp cleanup --hours 24  # পুরোনো Completed ফাইল ক্লিন</pre>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <div class="grid-2">
+        <section class="card">
+          <div class="section-head">
+            <h2>৫. নতুন এন্টারপ্রাইজ ফিচার গাইড (LAN Share, Quota Pool, Playlists, Guard)</h2>
+            <span class="pill ok">v1.4.0 Guide</span>
+          </div>
+          <div class="log-list" style="max-height:none;">
+            <div class="log-item">
+              <strong>Office LAN Common Share (Tab 2):</strong> <span class="mono">🌐 Connect Office LAN / SMB Share</span> ক্লিক করে Windows-এ সরাসরি <span class="mono">\\192.168.1.50\Exports</span> (mapped <span class="mono">Z:\</span> নয়!) বা Linux-এ <span class="mono">smb://192.168.1.50/Exports</span> + Username/Password দিন। <strong>Copy to Local SSD</strong> মোড রাখলে অরিজিনাল ফাইল শেয়ারে নিরাপদ থাকবে, আর আপলোড শেষ হলেই লোকাল কপি অটো-ডিলিট হবে।
+            </div>
+            <div class="log-item">
+              <strong>YouTube Daily Quota Auto-Pool (Tab 2):</strong> এক Google Cloud প্রজেক্টে দিনে ~৬টি ভিডিওর কোটা (10,000 units) থাকে। একাধিক প্রজেক্টের <span class="mono">client_secret_*.json</span> যোগ করে রাখলে কোটা ফুরালেই অটো পরের প্রজেক্টে সুইচ করবে (আর Google Quota Increase ফর্মও ফাইল করতে পারবেন)।
+            </div>
+            <div class="log-item">
+              <strong>Auto-Create Missing Playlists (Tab 2):</strong> প্রতিটি YouTube চ্যানেলের পাশে <strong>Sync Playlists</strong> ক্লিক করলে Breaking News, Sports, Politics ইত্যাদি ক্যাটাগরির প্লেলিস্ট না থাকলে অটো বানিয়ে ম্যাপ করে নেবে।
+            </div>
+            <div class="log-item">
+              <strong>Broadcast Quality Guard &amp; Loudness (Tab 4):</strong> আপলোডের আগেই কালো স্ক্রিন, ফ্রোজেন ভিডিও বা মিউট/সাইলেন্ট অডিও ধরা পড়লে ভিডিওটি <span class="mono">pending_approval</span>-এ আটকে দেবে। চাইলে <strong>-14 LUFS Loudness</strong> ও <strong>Bilingual BN+EN Subtitles + First Comment</strong> অন/অফ করতে পারবেন।
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="section-head">
+            <h2>৬. Windows 24/7 Tray, Emergency Takedown, Cluster, Reports &amp; 2FA</h2>
+            <span class="pill ok">Windows + Linux</span>
+          </div>
+          <div class="log-list" style="max-height:none;">
+            <div class="log-item WARNING">
+              <strong>Emergency Unlist / Takedown (Tab 1 → Edit Job Modal):</strong> ভুল বা স্পর্শকাতর ভিডিও লাইভ হয়ে গেলে জবে ক্লিক করে <strong>🚨 Emergency Private (YT+FB)</strong> বা <strong>🚨 Delete Live Video</strong> ক্লিক করলে YouTube ও Facebook সব জায়গা থেকে একসাথে নামিয়ে দেবে।
+            </div>
+            <div class="log-item">
+              <strong>Windows System Tray &amp; Boot Auto-Start (Tab 6 / Start Menu):</strong> <strong>Enable Auto-Start on Boot</strong> ক্লিক করলে কারেন্ট চলে গিয়ে Windows পিসি অন হলেও কালো CMD উইন্ডো ছাড়াই ট্রে আইকনে ২৪/৭ চালু থাকবে (প্রতি ১৫ সেকেন্ডে অটো-রিস্টার্ট ওয়াচডগ)।
+            </div>
+            <div class="log-item">
+              <strong>Multi-PC Cluster (Tab 6):</strong> অফিসের ২–৩টা পিসিতে একই কিউ থেকে প্যারালাল আপলোড চালাতে Master PC-র LAN IP দিয়ে Helper PC যুক্ত করুন।
+            </div>
+            <div class="log-item">
+              <strong>Editor Performance Report (Tab 3) &amp; Admin 2FA (Tab 6):</strong> Tab 3 থেকে এডিটরদের ডেইলি/সাপ্তাহিক রিপোর্ট <strong>Excel CSV</strong> বা <strong>Telegram</strong>-এ পাঠান। Tab 6 থেকে Google Authenticator বা Telegram 6-Digit OTP <strong>Admin 2FA</strong> চালু করুন। উপরের <strong>Check Updates</strong> দিয়ে নতুন ভার্সন চেক করুন।
             </div>
           </div>
         </section>
