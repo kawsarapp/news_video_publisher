@@ -32,6 +32,9 @@ class Settings(BaseSettings):
     inbox_dir: Path = Path("./data/inbox")
     inbox_ingest_mode: Literal["move", "copy", "direct"] = "move"
     auto_delete_local_copy_after_upload: bool = True
+    enable_local_auto_delete: bool = True
+    max_local_storage_gb: float = Field(default=100.0, ge=1.0, le=5000.0)
+    local_retention_hours: float = Field(default=24.0, ge=0.0, le=720.0)
     network_share_stability_seconds: float = Field(default=8.0, ge=2.0, le=60.0)
     processing_dir: Path = Path("./data/processing")
     completed_dir: Path = Path("./data/completed")
@@ -40,7 +43,7 @@ class Settings(BaseSettings):
     backup_dir: Path = Path("./data/backups")
 
     # Security limits
-    max_video_size_mb: int = Field(default=2048, ge=1, le=20480)
+    max_video_size_mb: int = Field(default=20480, ge=1, le=51200)
     max_image_size_mb: int = Field(default=15, ge=1, le=100)
     max_text_size_kb: int = Field(default=64, ge=1, le=1024)
     file_stability_seconds: float = Field(default=3.0, ge=0.5, le=60.0)

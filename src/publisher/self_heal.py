@@ -124,8 +124,11 @@ async def run_auto_heal(project_root: Path, settings: Settings | None = None) ->
     try:
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
+            await conn.execute(
+                text("ALTER TABLE video_jobs ALTER COLUMN file_size_bytes TYPE BIGINT")
+            )
         pg_ok = True
-        steps.append({"step": "PostgreSQL Schema", "ok": True, "detail": "Tables verified & ready"})
+        steps.append({"step": "PostgreSQL Schema", "ok": True, "detail": "Tables & BIGINT verified"})
     except (OSError, SQLAlchemyError) as exc:
         steps.append({"step": "PostgreSQL Schema", "ok": False, "detail": str(exc)[:180]})
     finally:

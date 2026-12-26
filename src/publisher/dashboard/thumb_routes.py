@@ -147,7 +147,10 @@ def build_thumb_router(settings_override: Settings | None = None) -> APIRouter:
         if not video_path.is_file():
             raise HTTPException(status_code=404, detail=f"Video file not found: {video_path.name}")
 
-        out_dir = THUMBS_DIR / job_id
+        safe_job = SAFE_NAME_RE.sub("", job_id)
+        if not safe_job:
+            raise HTTPException(status_code=400, detail="Invalid job_id")
+        out_dir = ensure_within_directory(THUMBS_DIR / safe_job, THUMBS_DIR)
         try:
             snaps = await asyncio.to_thread(extract_subject_snapshots, video_path, out_dir)
         except (OSError, RuntimeError) as exc:
@@ -187,8 +190,11 @@ def build_thumb_router(settings_override: Settings | None = None) -> APIRouter:
     @router.post("/api/thumbnails/render")
     async def render_job_thumbnail(body: RenderThumbnailRequest) -> dict[str, Any]:
         """Render a 1280x720 news thumbnail and optionally attach it to the VideoJob."""
-        job_dir = THUMBS_DIR / body.job_id
+        safe_job = SAFE_NAME_RE.sub("", body.job_id)
+        if not safe_job:
+            raise HTTPException(status_code=400, detail="Invalid job_id")
         try:
+            job_dir = ensure_within_directory(THUMBS_DIR / safe_job, THUMBS_DIR)
             src_img = ensure_within_directory(job_dir / body.snapshot_filename, job_dir)
         except FileValidationError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc

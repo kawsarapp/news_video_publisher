@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from enum import StrEnum
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     DateTime,
     Enum,
@@ -68,6 +69,10 @@ class VideoJob(Base):
     __tablename__ = "video_jobs"
     __table_args__ = (
         Index("ix_video_jobs_status_created", "status", "created_at"),
+        Index("ix_video_jobs_status_updated", "status", "updated_at"),
+        Index("ix_video_jobs_priority_created", "priority", "created_at"),
+        Index("ix_video_jobs_created_at", "created_at"),
+        Index("ix_video_jobs_route_tag", "route_tag"),
         Index("ix_video_jobs_sha256", "sha256_hash", unique=True),
     )
 
@@ -79,7 +84,7 @@ class VideoJob(Base):
     metadata_path: Mapped[str | None] = mapped_column(Text, nullable=True)
     thumbnail_path: Mapped[str | None] = mapped_column(Text, nullable=True)
     sha256_hash: Mapped[str] = mapped_column(String(64), nullable=False)
-    file_size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    file_size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
 
     editor_raw_text: Mapped[str] = mapped_column(Text, nullable=False, default="")
     seo_payload: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
@@ -116,6 +121,7 @@ class PlatformUpload(Base):
     __table_args__ = (
         UniqueConstraint("job_id", "platform", name="uq_job_platform"),
         Index("ix_platform_uploads_status", "platform", "status"),
+        Index("ix_platform_uploads_plat_stat_time", "platform", "status", "created_at"),
     )
 
     id: Mapped[str] = mapped_column(
@@ -150,7 +156,11 @@ class AuditLog(Base):
     """Append-only security and operational audit trail."""
 
     __tablename__ = "audit_logs"
-    __table_args__ = (Index("ix_audit_logs_event_time", "event_type", "created_at"),)
+    __table_args__ = (
+        Index("ix_audit_logs_event_time", "event_type", "created_at"),
+        Index("ix_audit_logs_created_at", "created_at"),
+        Index("ix_audit_logs_job_id", "job_id"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     event_type: Mapped[str] = mapped_column(String(100), nullable=False)
@@ -211,7 +221,7 @@ class DashboardUser(Base):
         String(36), primary_key=True, default=lambda: str(uuid.uuid4())
     )
     username: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
-    email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    email: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
     role: Mapped[str] = mapped_column(String(20), default="editor", nullable=False)
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
     reset_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)

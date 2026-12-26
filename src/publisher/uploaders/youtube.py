@@ -73,27 +73,34 @@ class YouTubeUploader(BaseUploader):
         self.chunk_size = max(256 * 1024, chunk_size)
         self.on_progress = on_progress
 
-    async def _get_access_token(self, client: httpx.AsyncClient) -> str:
+    async def _get_access_token(self, client: httpx.AsyncClient | None = None) -> str:
         """Refresh OAuth access token from stored refresh_token JSON."""
         token_data: dict[str, Any] = json.loads(self.token_path.read_text(encoding="utf-8"))
         if token_data.get("refresh_token") and self.client_secret_path.is_file():
             secret_raw = json.loads(self.client_secret_path.read_text(encoding="utf-8"))
             creds = secret_raw.get("installed") or secret_raw.get("web") or secret_raw
-            resp = await client.post(
-                TOKEN_URL,
-                data={
-                    "client_id": creds["client_id"],
-                    "client_secret": creds["client_secret"],
-                    "refresh_token": token_data["refresh_token"],
-                    "grant_type": "refresh_token",
-                },
-            )
-            resp.raise_for_status()
-            return str(resp.json()["access_token"])
+            data = {
+                "client_id": creds["client_id"],
+                "client_secret": creds["client_secret"],
+                "refresh_token": token_data["refresh_token"],
+                "grant_type": "refresh_token",
+            }
+            if client is not None:
+                resp = await client.post(TOKEN_URL, data=data)
+                resp.raise_for_status()
+                return str(resp.json()["access_token"])
+            async with httpx.AsyncClient(timeout=25.0) as tmp_client:
+                resp = await tmp_client.post(TOKEN_URL, data=data)
+                resp.raise_for_status()
+                return str(resp.json()["access_token"])
 
         if token_data.get("access_token"):
             return str(token_data["access_token"])
         raise ValueError("YouTube token file missing refresh_token and access_token.")
+
+    async def get_access_token(self, client: httpx.AsyncClient | None = None) -> str:
+        """Public wrapper to obtain a fresh OAuth access token."""
+        return await self._get_access_token(client)
 
     def build_snippet_payload(self, seo: SEOOutput) -> dict[str, Any]:
         """Build safe YouTube snippet + status JSON payload."""
@@ -226,28 +233,43 @@ class YouTubeUploader(BaseUploader):
             body = await self._upload_file_resumable(client, upload_url, video_path, file_size)
             video_id = str(body["id"])
 
+            # Refresh token before post-upload metadata calls (15 GB uploads can exceed 60 min!)
+            # Isolate playlist/thumbnail failures so a live uploaded video_id is NEVER lost.
             playlist_id = self.playlist_map.get(seo.playlist_key)
-            if playlist_id:
-                pl_resp = await client.post(
-                    YOUTUBE_PLAYLIST_ITEMS_URL,
-                    headers=auth_headers,
-                    json={
-                        "snippet": {
-                            "playlistId": playlist_id,
-                            "resourceId": {"kind": "youtube#video", "videoId": video_id},
-                        }
-                    },
-                )
-                pl_resp.raise_for_status()
+            if playlist_id or (thumbnail_path and thumbnail_path.is_file()):
+                try:
+                    fresh_token = await self._get_access_token(client)
+                    fresh_headers = {"Authorization": f"Bearer {fresh_token}"}
+                except (httpx.HTTPError, OSError, ValueError):
+                    fresh_headers = auth_headers
 
-            if thumbnail_path and thumbnail_path.is_file():
-                thumb_resp = await client.post(
-                    YOUTUBE_THUMBNAILS_URL,
-                    params={"videoId": video_id},
-                    headers={**auth_headers, "Content-Type": "application/octet-stream"},
-                    content=thumbnail_path.read_bytes(),
-                )
-                thumb_resp.raise_for_status()
+                if playlist_id:
+                    try:
+                        pl_resp = await client.post(
+                            YOUTUBE_PLAYLIST_ITEMS_URL,
+                            headers=fresh_headers,
+                            json={
+                                "snippet": {
+                                    "playlistId": playlist_id,
+                                    "resourceId": {"kind": "youtube#video", "videoId": video_id},
+                                }
+                            },
+                        )
+                        pl_resp.raise_for_status()
+                    except (httpx.HTTPError, OSError) as exc:
+                        logger.warning("youtube_playlist_attach_failed", video_id=video_id, error=str(exc))
+
+                if thumbnail_path and thumbnail_path.is_file():
+                    try:
+                        thumb_resp = await client.post(
+                            YOUTUBE_THUMBNAILS_URL,
+                            params={"videoId": video_id},
+                            headers={**fresh_headers, "Content-Type": "application/octet-stream"},
+                            content=thumbnail_path.read_bytes(),
+                        )
+                        thumb_resp.raise_for_status()
+                    except (httpx.HTTPError, OSError) as exc:
+                        logger.warning("youtube_thumbnail_attach_failed", video_id=video_id, error=str(exc))
 
         url = f"https://www.youtube.com/watch?v={video_id}"
         logger.info("youtube_upload_succeeded", video_id=video_id, playlist_id=playlist_id)

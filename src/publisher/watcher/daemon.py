@@ -55,18 +55,20 @@ def _ingest_bundle_to_processing(
 
     processing_dir.mkdir(parents=True, exist_ok=True)
     transfer = fast_copy_file if ingest_mode == "copy" else fast_move_file
+    # Prefix with short SHA-256 hash so same-named videos from different folders never overwrite each other
+    unique_prefix = f"{bundle.video.sha256[:8]}_" if bundle.video.sha256 else ""
 
-    video_dst = processing_dir / bundle.video.path.name
+    video_dst = processing_dir / f"{unique_prefix}{bundle.video.path.name}"
     transfer(bundle.video.path, video_dst)
 
     meta_dst: Path | None = None
     if bundle.metadata_file is not None and bundle.metadata_file.path.exists():
-        meta_dst = processing_dir / bundle.metadata_file.path.name
+        meta_dst = processing_dir / f"{unique_prefix}{bundle.metadata_file.path.name}"
         transfer(bundle.metadata_file.path, meta_dst)
 
     thumb_dst: Path | None = None
     if bundle.thumbnail_file is not None and bundle.thumbnail_file.path.exists():
-        thumb_dst = processing_dir / bundle.thumbnail_file.path.name
+        thumb_dst = processing_dir / f"{unique_prefix}{bundle.thumbnail_file.path.name}"
         transfer(bundle.thumbnail_file.path, thumb_dst)
 
     return video_dst, meta_dst, thumb_dst

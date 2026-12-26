@@ -96,6 +96,22 @@ class FacebookUploader(BaseUploader):
                             start_offset = int(tr_data["start_offset"])
                             end_offset = int(tr_data["end_offset"])
                             break
+                        except httpx.HTTPStatusError as exc:
+                            # Never waste retries on permanent 4xx errors (except 429 rate limit)
+                            if 400 <= exc.response.status_code < 500 and exc.response.status_code != 429:
+                                raise
+                            attempts += 1
+                            if attempts > MAX_CHUNK_RETRIES:
+                                raise
+                            backoff = min(30.0, 2.0 ** min(attempts, 5))
+                            logger.warning(
+                                "facebook_chunk_retry",
+                                offset=start_offset,
+                                attempt=attempts,
+                                backoff_sec=backoff,
+                                error=str(exc),
+                            )
+                            await asyncio.sleep(backoff)
                         except (httpx.HTTPError, OSError) as exc:
                             attempts += 1
                             if attempts > MAX_CHUNK_RETRIES:

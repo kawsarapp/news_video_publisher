@@ -14,8 +14,8 @@ from typing import Annotated, Any, Literal
 
 from arq import create_pool
 from arq.connections import RedisSettings
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
-from fastapi.responses import HTMLResponse, Response, StreamingResponse
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
@@ -29,7 +29,11 @@ from publisher.analytics_sync import sync_youtube_performance_metrics
 from publisher.config import Settings, get_settings
 from publisher.dashboard.accounts_routes import build_accounts_router
 from publisher.dashboard.analytics import compute_analytics, get_jobs_progress, mask_secret
-from publisher.dashboard.auth_routes import build_auth_router
+from publisher.dashboard.auth_routes import (
+    SESSION_COOKIE,
+    _resolve_session_secret,
+    build_auth_router,
+)
 from publisher.dashboard.enterprise_routes import build_enterprise_router
 from publisher.dashboard.sla import compute_editor_sla_report
 from publisher.dashboard.thumb_routes import build_thumb_router
@@ -39,6 +43,7 @@ from publisher.maintenance import run_cross_platform_backup
 from publisher.media.gpu_optimizer import detect_hardware_encoder
 from publisher.notifications.telegram import send_telegram_alert
 from publisher.queue.worker import KILL_SWITCH_KEY
+from publisher.security.rbac import UserRole, has_required_role, verify_session_token
 from publisher.security.sanitizer import sanitize_editor_text
 from publisher.security.validator import (
     ALLOWED_IMAGE_EXTENSIONS,
@@ -100,6 +105,9 @@ class CredentialsUpdateRequest(BaseModel):
     enable_loudness_normalize: bool | None = None
     enable_bilingual_subtitles: bool | None = None
     youtube_first_comment_template: str | None = None
+    enable_local_auto_delete: bool | None = None
+    max_local_storage_gb: float | None = Field(default=None, ge=1.0, le=5000.0)
+    local_retention_hours: float | None = Field(default=None, ge=0.0, le=720.0)
     telegram_bot_token: str | None = None
     telegram_admin_chat_id: str | None = None
     tiktok_access_token: str | None = None
@@ -170,6 +178,88 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
 
     def _cfg() -> Settings:
         return settings_override or get_settings()
+
+    _PUBLIC_API_PREFIXES = (
+        "/api/auth/",
+        "/api/oauth/google/callback",
+        "/api/system/health",
+        "/api/system/prereqs",
+    )
+    _ADMIN_API_PREFIXES = (
+        "/api/config/",
+        "/api/settings/",
+        "/api/accounts",
+        "/api/export-folders",
+        "/api/oauth/",
+        "/api/youtube-pool",
+        "/api/security/2fa/",
+        "/api/control/pause",
+        "/api/control/resume",
+        "/api/control/backup",
+        "/api/cluster/",
+        "/api/system/autostart",
+        "/api/system/apply-update",
+        "/api/storage/",
+    )
+    _CHIEF_API_PREFIXES = (
+        "/api/analytics",
+        "/api/reports/",
+    )
+
+    def _with_sec_headers(resp: Response) -> Response:
+        resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+        resp.headers.setdefault("X-Frame-Options", "DENY")
+        resp.headers.setdefault("Referrer-Policy", "same-origin")
+        return resp
+
+    @app.middleware("http")
+    async def security_and_rbac_middleware(request: Request, call_next: Any) -> Response:
+        path = request.url.path
+        settings = _cfg()
+
+        if (
+            settings.dashboard_auth_enabled
+            and path.startswith("/api/")
+            and not any(path.startswith(p) for p in _PUBLIC_API_PREFIXES)
+        ):
+            token = request.cookies.get(SESSION_COOKIE, "")
+            parsed = verify_session_token(token, _resolve_session_secret(settings))
+            if parsed is None:
+                return _with_sec_headers(
+                    JSONResponse(
+                        status_code=401,
+                        content={"detail": "Authentication required. Please register or sign in."},
+                    )
+                )
+            _username, role = parsed
+            needs_admin = (
+                any(path.startswith(p) for p in _ADMIN_API_PREFIXES)
+                or path.endswith("/takedown")
+                or (
+                    request.method == "DELETE"
+                    and path.startswith(("/api/jobs/", "/api/quarantine/"))
+                )
+            )
+            needs_chief = any(path.startswith(p) for p in _CHIEF_API_PREFIXES) or path.endswith(
+                "/approve"
+            )
+            if needs_admin and not has_required_role(role, UserRole.ADMIN):
+                return _with_sec_headers(
+                    JSONResponse(
+                        status_code=403,
+                        content={"detail": "Admin privileges required for this action."},
+                    )
+                )
+            if needs_chief and not has_required_role(role, UserRole.CHIEF):
+                return _with_sec_headers(
+                    JSONResponse(
+                        status_code=403,
+                        content={"detail": "Chief or Admin privileges required for this action."},
+                    )
+                )
+
+        response: Response = await call_next(request)
+        return _with_sec_headers(response)
 
     app.include_router(build_accounts_router(settings_override))
     app.include_router(build_auth_router(settings_override))
@@ -283,7 +373,8 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
         )
 
         # 4. Disk Space check
-        disk = shutil.disk_usage(Path.cwd())
+        disk_target = settings.processing_dir if settings.processing_dir.is_dir() else Path.cwd()
+        disk = shutil.disk_usage(disk_target)
         free_gb = round(disk.free / (1024**3), 1)
         used_pct = round((disk.used / disk.total) * 100, 1) if disk.total else 0.0
         checks.append(
@@ -391,7 +482,8 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
         finally:
             await engine.dispose()
 
-        disk = shutil.disk_usage(Path.cwd())
+        disk_target = settings.processing_dir if settings.processing_dir.is_dir() else Path.cwd()
+        disk = shutil.disk_usage(disk_target)
         disk_free_gb = round(disk.free / (1024**3), 1)
         disk_used_pct = round((disk.used / disk.total) * 100, 1) if disk.total else 0.0
 
@@ -594,7 +686,8 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
         if not job.uploads:
             return False
         return all(
-            (u.remote_id or "").startswith("dryrun_") or (u.remote_url or "").startswith("dryrun://")
+            (u.remote_id or "").startswith(("dryrun_", "dryrun-"))
+            or (u.remote_url or "").startswith("dryrun://")
             for u in job.uploads
         )
 
@@ -977,6 +1070,9 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
             "enable_loudness_normalize": s.enable_loudness_normalize,
             "enable_bilingual_subtitles": s.enable_bilingual_subtitles,
             "youtube_first_comment_template": s.youtube_first_comment_template,
+            "enable_local_auto_delete": s.enable_local_auto_delete,
+            "max_local_storage_gb": s.max_local_storage_gb,
+            "local_retention_hours": s.local_retention_hours,
             "telegram_admin_chat_id": s.telegram_admin_chat_id,
             "telegram_bot_token_masked": mask_secret(s.telegram_bot_token),
             "tiktok_token_masked": mask_secret(s.tiktok_access_token),
@@ -1007,6 +1103,9 @@ def create_dashboard_app(settings_override: Settings | None = None) -> FastAPI:
             "enable_loudness_normalize": "ENABLE_LOUDNESS_NORMALIZE",
             "enable_bilingual_subtitles": "ENABLE_BILINGUAL_SUBTITLES",
             "youtube_first_comment_template": "YOUTUBE_FIRST_COMMENT_TEMPLATE",
+            "enable_local_auto_delete": "ENABLE_LOCAL_AUTO_DELETE",
+            "max_local_storage_gb": "MAX_LOCAL_STORAGE_GB",
+            "local_retention_hours": "LOCAL_RETENTION_HOURS",
             "telegram_bot_token": "TELEGRAM_BOT_TOKEN",
             "telegram_admin_chat_id": "TELEGRAM_ADMIN_CHAT_ID",
             "tiktok_access_token": "TIKTOK_ACCESS_TOKEN",

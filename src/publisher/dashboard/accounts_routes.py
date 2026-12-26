@@ -898,7 +898,7 @@ def build_accounts_router(settings_override: Settings | None = None) -> APIRoute
                         message=f"Disconnected {name} ({account_id})",
                     )
                 )
-            if cred_path.is_file() and str(SECRETS_DIR / "accounts") in str(cred_path.resolve()):
+            if cred_path.is_file() and cred_path.resolve().is_relative_to((SECRETS_DIR / "accounts").resolve()):
                 cred_path.unlink(missing_ok=True)
         finally:
             await engine.dispose()

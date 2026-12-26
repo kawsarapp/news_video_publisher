@@ -39,6 +39,10 @@ from publisher.db.models import (
     YouTubeQuotaProject,
 )
 from publisher.db.session import create_engine, create_session_factory, session_scope
+from publisher.maintenance import (
+    compute_local_storage_usage,
+    enforce_local_storage_budget,
+)
 from publisher.notifications.telegram import send_telegram_alert
 from publisher.security.totp import (
     build_otpauth_uri,
@@ -80,6 +84,13 @@ class ClusterJoinRequest(BaseModel):
 
 class TwoFactorSetupRequest(BaseModel):
     method: Literal["totp", "telegram", "off"]
+    otp_code: str = Field(default="", max_length=16)
+
+
+class StoragePolicyRequest(BaseModel):
+    enable_local_auto_delete: bool = True
+    max_local_storage_gb: float = Field(default=100.0, ge=1.0, le=5000.0)
+    local_retention_hours: float = Field(default=24.0, ge=0.0, le=720.0)
 
 
 class TwoFactorVerifyRequest(BaseModel):
@@ -247,7 +258,7 @@ def build_enterprise_router(settings_override: Settings | None = None) -> APIRou
                         message=f"Removed YouTube OAuth quota project '{pname}'",
                     )
                 )
-            if pfile.is_file() and str(SECRETS_DIR / "youtube_pool") in str(pfile.resolve()):
+            if pfile.is_file() and pfile.resolve().is_relative_to((SECRETS_DIR / "youtube_pool").resolve()):
                 pfile.unlink(missing_ok=True)
         finally:
             await engine.dispose()
@@ -279,7 +290,7 @@ def build_enterprise_router(settings_override: Settings | None = None) -> APIRou
 
                 helper = YouTubeUploader(client_secret_path=secret_path, token_path=token_path)
                 try:
-                    access_token = await helper._get_access_token()
+                    access_token = await helper.get_access_token()
                     updated_map, created_titles = await ensure_channel_playlists(
                         access_token,
                         existing_map=acct.playlist_map or {},
@@ -531,6 +542,8 @@ def build_enterprise_router(settings_override: Settings | None = None) -> APIRou
                     cfg = AdminTwoFactorConfig(id=1)
                     session.add(cfg)
                 if body.method == "off":
+                    if cfg.is_enabled:
+                        await verify_admin_2fa_if_enabled(session, body.otp_code)
                     cfg.is_enabled = False
                     cfg.method = "off"
                     cfg.totp_secret = None
@@ -647,5 +660,63 @@ def build_enterprise_router(settings_override: Settings | None = None) -> APIRou
             "delivered_via": "telegram" if sent else "local_preview",
             "local_otp_preview": "" if sent else otp_code,
         }
+
+    # -------------------- USER-CONFIGURABLE LOCAL STORAGE AUTO-DELETE & GB LIMIT --------------------
+    @router.get("/api/storage/status")
+    async def api_storage_status() -> dict[str, Any]:
+        """Return live local media disk usage (GB) vs user-configured max GB limit."""
+        settings = _cfg()
+        return await asyncio.to_thread(compute_local_storage_usage, settings, PROJECT_ROOT)
+
+    @router.post("/api/storage/configure")
+    async def api_storage_configure(body: StoragePolicyRequest) -> dict[str, Any]:
+        """Save user's Local Auto-Delete toggle, Max Local Storage (GB), and Retention Hours."""
+        env_path = PROJECT_ROOT / ".env"
+        _upsert_env_key(
+            env_path, "ENABLE_LOCAL_AUTO_DELETE", "true" if body.enable_local_auto_delete else "false"
+        )
+        _upsert_env_key(env_path, "MAX_LOCAL_STORAGE_GB", str(body.max_local_storage_gb))
+        _upsert_env_key(env_path, "LOCAL_RETENTION_HOURS", str(body.local_retention_hours))
+
+        settings = _cfg()
+        engine = create_engine(settings.database_url)
+        try:
+            factory = create_session_factory(engine)
+            async with session_scope(factory) as session:
+                session.add(
+                    AuditLog(
+                        event_type="storage_policy_updated",
+                        actor="dashboard",
+                        message=(
+                            f"Updated local auto-delete={body.enable_local_auto_delete}, "
+                            f"max={body.max_local_storage_gb} GB, retention={body.local_retention_hours}h"
+                        ),
+                    )
+                )
+        except (OSError, SQLAlchemyError):
+            pass
+        finally:
+            await engine.dispose()
+        return {
+            "ok": True,
+            "enable_local_auto_delete": body.enable_local_auto_delete,
+            "max_local_storage_gb": body.max_local_storage_gb,
+            "local_retention_hours": body.local_retention_hours,
+        }
+
+    @router.post("/api/storage/cleanup-now")
+    async def api_storage_cleanup_now() -> dict[str, Any]:
+        """Run local storage budget enforcement & completed file cleanup immediately."""
+        settings = _cfg()
+        engine = create_engine(settings.database_url)
+        try:
+            factory = create_session_factory(engine)
+            async with session_scope(factory) as session:
+                res = await enforce_local_storage_budget(
+                    session, settings, project_root=PROJECT_ROOT, force=True
+                )
+        finally:
+            await engine.dispose()
+        return {"ok": True, **res}
 
     return router

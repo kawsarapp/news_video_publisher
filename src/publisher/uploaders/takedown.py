@@ -82,7 +82,7 @@ async def execute_job_takedown(
 
     for upload in uploads:
         rid = (upload.remote_id or "").strip()
-        if not rid or rid.startswith("dryrun_"):
+        if not rid or rid.startswith(("dryrun_", "dryrun-")):
             results.append(
                 {
                     "platform": upload.platform.value,
@@ -104,12 +104,12 @@ async def execute_job_takedown(
             for tok_file in token_files:
                 try:
                     helper = YouTubeUploader(client_secret_path=secret_path, token_path=tok_file)
-                    access_token = await helper._get_access_token()
+                    access_token = await helper.get_access_token()
                     res = await takedown_youtube_video(access_token, rid, mode=mode)
                     results.append(res)
                     done = True
                     break
-                except (httpx.HTTPError, OSError, KeyError, ValueError) as exc:
+                except (httpx.HTTPError, OSError, KeyError, ValueError, TypeError) as exc:
                     last_err = str(exc)[:220]
             if not done:
                 results.append(

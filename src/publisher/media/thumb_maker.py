@@ -88,12 +88,13 @@ def render_news_thumbnail(
     headline_font = _resolve_font(font_id, fonts_dir, size=56)
     badge_font = _resolve_font(font_id, fonts_dir, size=30)
 
-    # Custom uploaded PNG overlay template support (`custom:<filename.png>`)
-    custom_png = (
-        templates_dir / template_id.removeprefix("custom:")
-        if template_id.startswith("custom:")
-        else None
-    )
+    # Custom uploaded PNG overlay template support (`custom:<filename.png>`) with traversal guard
+    custom_png: Path | None = None
+    if template_id.startswith("custom:"):
+        raw_tpl_name = Path(template_id.removeprefix("custom:")).name
+        candidate = (templates_dir / raw_tpl_name).resolve()
+        if candidate.is_relative_to(templates_dir.resolve()) and candidate.is_file():
+            custom_png = candidate
 
     if custom_png and custom_png.is_file():
         tpl = Image.open(custom_png).convert("RGBA").resize(TARGET_SIZE, Image.Resampling.LANCZOS)

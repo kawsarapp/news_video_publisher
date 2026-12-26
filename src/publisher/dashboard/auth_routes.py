@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import os
 import secrets
+import time
+from collections import defaultdict, deque
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -30,6 +33,25 @@ from publisher.security.rbac import (
 SESSION_COOKIE = "nvp_session"
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 _DEFAULT_SECRET = "change-me-in-production"
+_AUTH_RATE_BUCKETS: dict[str, deque[float]] = defaultdict(deque)
+_AUTH_RATE_LIMIT = 10
+_AUTH_RATE_WINDOW_SEC = 60.0
+
+
+def _enforce_auth_rate_limit(request: Request, action: str) -> None:
+    """In-memory brute-force protection (max 10 attempts per 60s per client IP)."""
+    client_ip = request.client.host if request.client else "127.0.0.1"
+    key = f"{action}:{client_ip}"
+    now = time.monotonic()
+    bucket = _AUTH_RATE_BUCKETS[key]
+    while bucket and (now - bucket[0]) > _AUTH_RATE_WINDOW_SEC:
+        bucket.popleft()
+    if len(bucket) >= _AUTH_RATE_LIMIT:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many authentication attempts. Wait 60 seconds and try again.",
+        )
+    bucket.append(now)
 
 
 class RegisterRequest(BaseModel):
@@ -67,6 +89,7 @@ def _resolve_session_secret(settings: Settings, *, auto_persist: bool = False) -
         env_path = PROJECT_ROOT / ".env"
         if env_path.is_file():
             _upsert_env_key(env_path, "DASHBOARD_SESSION_SECRET", new_secret)
+        os.environ["DASHBOARD_SESSION_SECRET"] = new_secret
         return new_secret
     return secret or _DEFAULT_SECRET
 
@@ -131,8 +154,11 @@ def build_auth_router(settings_override: Settings | None = None) -> APIRouter:
         }
 
     @router.post("/api/auth/register")
-    async def auth_register(body: RegisterRequest, response: Response) -> dict[str, Any]:
-        """Register a new dashboard user (first user automatically becomes admin, rest editor)."""
+    async def auth_register(
+        body: RegisterRequest, request: Request, response: Response
+    ) -> dict[str, Any]:
+        """Register a new dashboard user (first user becomes admin; subsequent require admin)."""
+        _enforce_auth_rate_limit(request, "register")
         settings = _cfg()
         clean_user = body.username.strip()
         clean_email = body.email.strip().lower() or None
@@ -141,6 +167,20 @@ def build_auth_router(settings_override: Settings | None = None) -> APIRouter:
         try:
             factory = create_session_factory(engine)
             async with session_scope(factory) as session:
+                total_users = (
+                    await session.execute(select(func.count(DashboardUser.id)))
+                ).scalar_one()
+
+                # Once initial Admin exists, only an authenticated Admin can register more users
+                if total_users > 0 and settings.dashboard_auth_enabled:
+                    caller_tok = request.cookies.get(SESSION_COOKIE, "")
+                    parsed = verify_session_token(caller_tok, _resolve_session_secret(settings))
+                    if parsed is None or parsed[1] != UserRole.ADMIN:
+                        raise HTTPException(
+                            status_code=403,
+                            detail="Only an authenticated Admin can register additional accounts.",
+                        )
+
                 exists = (
                     await session.execute(
                         select(DashboardUser.id).where(DashboardUser.username == clean_user)
@@ -149,9 +189,6 @@ def build_auth_router(settings_override: Settings | None = None) -> APIRouter:
                 if exists is not None:
                     raise HTTPException(status_code=409, detail="Username already exists")
 
-                total_users = (
-                    await session.execute(select(func.count(DashboardUser.id)))
-                ).scalar_one()
                 assigned_role = UserRole.ADMIN if total_users == 0 else UserRole.EDITOR
 
                 user = DashboardUser(
@@ -189,7 +226,10 @@ def build_auth_router(settings_override: Settings | None = None) -> APIRouter:
         }
 
     @router.post("/api/auth/login")
-    async def auth_login(body: LoginRequest, response: Response) -> dict[str, Any]:
+    async def auth_login(
+        body: LoginRequest, request: Request, response: Response
+    ) -> dict[str, Any]:
+        _enforce_auth_rate_limit(request, "login")
         settings = _cfg()
         clean_user = body.username.strip()
         signing_secret = _resolve_session_secret(settings)
@@ -238,8 +278,9 @@ def build_auth_router(settings_override: Settings | None = None) -> APIRouter:
         return {"ok": True, "username": clean_user, "role": role.value}
 
     @router.post("/api/auth/forgot-password")
-    async def auth_forgot_password(body: ForgotPasswordRequest) -> dict[str, Any]:
+    async def auth_forgot_password(body: ForgotPasswordRequest, request: Request) -> dict[str, Any]:
         """Generate a 15-minute single-use password reset code and notify Admin Telegram."""
+        _enforce_auth_rate_limit(request, "forgot")
         settings = _cfg()
         lookup = body.username_or_email.strip()
         reset_code = f"{secrets.randbelow(900000) + 100000}"
@@ -297,8 +338,9 @@ def build_auth_router(settings_override: Settings | None = None) -> APIRouter:
         return payload
 
     @router.post("/api/auth/reset-password")
-    async def auth_reset_password(body: ResetPasswordRequest) -> dict[str, Any]:
+    async def auth_reset_password(body: ResetPasswordRequest, request: Request) -> dict[str, Any]:
         """Verify 15-minute reset code and update password with PBKDF2-SHA256."""
+        _enforce_auth_rate_limit(request, "reset")
         settings = _cfg()
         clean_user = body.username.strip()
         provided_hash = _hash_reset_code(body.reset_code)

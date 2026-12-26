@@ -78,7 +78,11 @@ def fast_move_file(
             # Prefer atomic os.replace when on the same filesystem/drive (0.01s for 15 GB videos!)
             try:
                 os.replace(str(src_eff), str(dst_eff))
+            except PermissionError:
+                # Re-raise Windows [WinError 32] file-lock so the retry loop handles it cleanly!
+                raise
             except OSError:
+                # Cross-drive move (EXDEV / WinError 17): fall back to shutil.move
                 shutil.move(str(src_eff), str(dst_eff))
             return dst
         except PermissionError as exc:

@@ -58,6 +58,7 @@ def init_db() -> None:
                 "ALTER TABLE video_jobs ADD COLUMN IF NOT EXISTS editor_name VARCHAR(100) NOT NULL DEFAULT 'default_editor'",
                 "ALTER TABLE video_jobs ADD COLUMN IF NOT EXISTS approval_reason TEXT",
                 "ALTER TABLE video_jobs ADD COLUMN IF NOT EXISTS scheduled_for TIMESTAMPTZ",
+                "ALTER TABLE video_jobs ALTER COLUMN file_size_bytes TYPE BIGINT",
                 "ALTER TABLE video_jobs ADD COLUMN IF NOT EXISTS shorts_path TEXT",
                 "ALTER TABLE video_jobs ADD COLUMN IF NOT EXISTS srt_path TEXT",
                 "ALTER TABLE platform_uploads ADD COLUMN IF NOT EXISTS views_count INTEGER NOT NULL DEFAULT 0",

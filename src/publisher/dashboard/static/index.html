@@ -1034,6 +1034,40 @@
           </div>
         </section>
       </div>
+
+      <section class="card" style="margin-top:16px;">
+        <div class="section-head">
+          <h2>Local Storage Auto-Delete &amp; GB Space Guard (লোকাল ফাইল অটো-ডিলিট কন্ট্রোল)</h2>
+          <span id="storage-usage-pill" class="pill ok">0.00 GB / 100 GB</span>
+        </div>
+        <p class="muted" style="font-size:0.8rem; margin-top:0;">
+          আপনি নির্ধারণ করুন লোকাল পিসির ভিডিও ফাইল অটো-ডিলিট হবে কিনা এবং সর্বোচ্চ কত <strong>GB</strong> জায়গা পূর্ণ হলে সবচেয়ে পুরোনো Completed ফাইলগুলো অটো ডিলিট হবে। <em>(অফিসের LAN Common Share-এর অরিজিনাল ফাইল কখনোই ডিলিট হবে না!)</em>
+        </p>
+        <div class="prog-track" style="margin-bottom:12px;">
+          <div id="storage-usage-bar" class="prog-fill" style="width:0%"></div>
+        </div>
+        <div class="form-grid" style="grid-template-columns:repeat(auto-fit, minmax(180px, 1fr));">
+          <div>
+            <label class="kpi-label" for="storage-autodel-select">Local File Auto-Delete</label>
+            <select id="storage-autodel-select">
+              <option value="true">ON (Auto-Delete Completed Files)</option>
+              <option value="false">OFF (Keep Local Files Manually)</option>
+            </select>
+          </div>
+          <div>
+            <label class="kpi-label" for="storage-max-gb">Max Local Storage Cap (GB)</label>
+            <input id="storage-max-gb" type="number" min="1" max="5000" step="1" value="100" />
+          </div>
+          <div>
+            <label class="kpi-label" for="storage-retention-hrs">Keep Completed For (Hours — 0 = Instant Delete)</label>
+            <input id="storage-retention-hrs" type="number" min="0" max="720" step="1" value="24" />
+          </div>
+        </div>
+        <div style="margin-top:12px; display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap;">
+          <button type="button" id="btn-storage-cleanup-now" class="sm danger">Clean Up Completed Files Now</button>
+          <button type="button" id="btn-storage-save" class="primary">Save Storage Policy</button>
+        </div>
+      </section>
     </div>
 
     <!-- TAB 7: FACE-AWARE THUMBNAIL STUDIO (MULTI-SUBJECT SNAPSHOTS + TEMPLATES + FONTS) -->
@@ -3658,8 +3692,32 @@ nvp cleanup --hours 24  # পুরোনো Completed ফাইল ক্লি
       start2FASetup("totp", document.getElementById("btn-2fa-setup-totp"));
     document.getElementById("btn-2fa-setup-tg").onclick = () =>
       start2FASetup("telegram", document.getElementById("btn-2fa-setup-tg"));
-    document.getElementById("btn-2fa-disable").onclick = () =>
-      start2FASetup("off", document.getElementById("btn-2fa-disable"));
+    document.getElementById("btn-2fa-disable").onclick = async () => {
+      let otpCode = "";
+      const stRes = await fetch("/api/security/2fa/status");
+      if (stRes.ok) {
+        const st = await stRes.json();
+        if (st.is_enabled) {
+          if (st.method === "telegram") {
+            await fetch("/api/security/2fa/send-otp", { method: "POST" });
+          }
+          otpCode = window.prompt("Enter 6-digit 2FA code to disable Admin 2FA:") || "";
+          if (!otpCode.trim()) { showToast("2FA code required to disable.", "warn"); return; }
+        }
+      }
+      await runButtonAction(document.getElementById("btn-2fa-disable"), "Disabling...", async () => {
+        const r = await fetch("/api/security/2fa/setup", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ method: "off", otp_code: otpCode }),
+        });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.detail || "Could not disable 2FA");
+        document.getElementById("twofa-setup-panel").style.display = "none";
+        showToast("Admin 2FA disabled.", "warn");
+        refresh2FAStatus();
+      });
+    };
     document.getElementById("btn-2fa-verify").onclick = () => {
       const code = document.getElementById("twofa-verify-code").value.trim();
       if (code.length < 6) { showToast("Enter the 6-digit verification code.", "warn"); return; }
@@ -3706,12 +3764,71 @@ nvp cleanup --hours 24  # পুরোনো Completed ফাইল ক্লি
         showToast(d.message || "Updated cleanly!", "success", 5500);
       });
 
+    async function refreshStorageStatus() {
+      const res = await fetch("/api/storage/status");
+      if (!res.ok) return;
+      const s = await res.json();
+      const pill = document.getElementById("storage-usage-pill");
+      const bar = document.getElementById("storage-usage-bar");
+      if (pill) {
+        pill.textContent = s.used_gb + " GB / " + s.max_gb + " GB (" + s.used_pct + "%)";
+        pill.className = "pill " + (s.used_pct >= 85 ? "err" : s.used_pct >= 65 ? "warn" : "ok");
+      }
+      if (bar) {
+        bar.style.width = Math.min(100, s.used_pct || 0) + "%";
+        bar.className = "prog-fill " + (s.used_pct >= 85 ? "err" : "");
+      }
+      const sel = document.getElementById("storage-autodel-select");
+      const maxInp = document.getElementById("storage-max-gb");
+      const retInp = document.getElementById("storage-retention-hrs");
+      if (sel && document.activeElement !== sel) sel.value = s.auto_delete_enabled ? "true" : "false";
+      if (maxInp && document.activeElement !== maxInp) maxInp.value = String(s.max_gb);
+      if (retInp && document.activeElement !== retInp) retInp.value = String(s.retention_hours);
+    }
+
+    document.getElementById("btn-storage-save").onclick = () =>
+      runButtonAction(document.getElementById("btn-storage-save"), "Saving...", async () => {
+        const r = await fetch("/api/storage/configure", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            enable_local_auto_delete: document.getElementById("storage-autodel-select").value === "true",
+            max_local_storage_gb: Number(document.getElementById("storage-max-gb").value) || 100,
+            local_retention_hours: Number(document.getElementById("storage-retention-hrs").value) || 0,
+          }),
+        });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.detail || "Failed to save storage policy");
+        showToast(
+          "Storage policy saved: Auto-Delete " + (d.enable_local_auto_delete ? "ON" : "OFF") +
+          " • Cap: " + d.max_local_storage_gb + " GB • Retention: " + d.local_retention_hours + "h",
+          "success",
+          5000
+        );
+        refreshStorageStatus();
+      });
+
+    document.getElementById("btn-storage-cleanup-now").onclick = () =>
+      runButtonAction(document.getElementById("btn-storage-cleanup-now"), "Cleaning...", async () => {
+        const r = await fetch("/api/storage/cleanup-now", { method: "POST" });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.detail || "Cleanup failed");
+        showToast(
+          "Cleaned " + (d.deleted_files || 0) + " local file(s), freed " + (d.freed_mb || 0) + " MB!",
+          "success",
+          5000
+        );
+        refreshStorageStatus();
+        refreshOverview();
+      });
+
     checkAuthSession();
     refreshPrereqs();
     refreshYouTubePool();
     refreshEditorReports();
     refreshClusterStatus();
     refresh2FAStatus();
+    refreshStorageStatus();
     checkSystemUpdates(false);
     refreshAll();
     configureAutoRefresh(3000);
