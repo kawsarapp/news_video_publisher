@@ -31,7 +31,7 @@ if command -v systemctl >/dev/null 2>&1 && systemctl --user status >/dev/null 2>
   systemctl --user restart nvp-watcher nvp-worker nvp-dashboard
   echo "[OK] All 24/7 systemd services are running!"
 else
-  nohup .venv/bin/nvp watch --interval 3 > data/logs/watcher.out 2>&1 &
+  nohup .venv/bin/nvp watch --interval 30 > data/logs/watcher.out 2>&1 &
   nohup .venv/bin/arq publisher.queue.worker.WorkerSettings > data/logs/worker.out 2>&1 &
   nohup .venv/bin/nvp dashboard --host 127.0.0.1 --port 8787 > data/logs/dashboard.out 2>&1 &
   echo "[OK] Started background watcher, worker, and dashboard."

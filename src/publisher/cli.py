@@ -260,7 +260,7 @@ def dashboard(
 
 @app.command("watch")
 def watch(
-    interval: float = typer.Option(3.0, "--interval", help="Inbox poll interval in seconds."),
+    interval: float = typer.Option(30.0, "--interval", help="Inbox poll interval in seconds."),
 ) -> None:
     """Continuously watch inbox and enqueue validated bundles to Redis/ARQ."""
     from publisher.watcher.daemon import run_watch_loop

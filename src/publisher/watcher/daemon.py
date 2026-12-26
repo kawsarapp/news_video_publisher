@@ -161,9 +161,10 @@ async def enqueue_discovered_bundles(settings: Settings) -> tuple[int, int]:
     return queued, skipped
 
 
-async def run_watch_loop(settings: Settings, *, poll_interval_seconds: float = 3.0) -> None:
+async def run_watch_loop(settings: Settings, *, poll_interval_seconds: float = 30.0) -> None:
     """Continuously poll inbox directory until interrupted (dynamically reloads INBOX_DIR)."""
     settings.ensure_directories()
+    heartbeat_ttl = max(90, int(poll_interval_seconds * 3))
     logger.info(
         "inbox_watcher_started",
         inbox=str(settings.inbox_dir),
@@ -175,7 +176,7 @@ async def run_watch_loop(settings: Settings, *, poll_interval_seconds: float = 3
             current = get_settings()
             try:
                 r = Redis.from_url(current.redis_url, socket_connect_timeout=2)
-                await r.set("nvp:heartbeat:watcher", datetime.now(UTC).isoformat(), ex=30)
+                await r.set("nvp:heartbeat:watcher", datetime.now(UTC).isoformat(), ex=heartbeat_ttl)
                 await r.aclose()
             except (OSError, RedisError):
                 pass

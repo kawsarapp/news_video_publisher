@@ -34,7 +34,7 @@ function Start-AllServices {
     $hasDash = $procs | Where-Object { $_.CommandLine -match "nvp.*dashboard" }
 
     if (-not $hasWatch) {
-        Start-Process -FilePath $nvp -ArgumentList "watch --interval 3" -WorkingDirectory $RootDir -WindowStyle Hidden
+        Start-Process -FilePath $nvp -ArgumentList "watch --interval 30" -WorkingDirectory $RootDir -WindowStyle Hidden
     }
     if (-not $hasWorker) {
         Start-Process -FilePath $arq -ArgumentList "publisher.queue.worker.WorkerSettings" -WorkingDirectory $RootDir -WindowStyle Hidden

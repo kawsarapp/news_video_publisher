@@ -5,7 +5,7 @@ After=network-online.target
 [Service]
 Type=simple
 WorkingDirectory=%h/Documents/HermesAgent/news_video_publisher
-ExecStart=%h/Documents/HermesAgent/news_video_publisher/.venv/bin/nvp watch --interval 3
+ExecStart=%h/Documents/HermesAgent/news_video_publisher/.venv/bin/nvp watch --interval 30
 Restart=always
 RestartSec=5
 NoNewPrivileges=true

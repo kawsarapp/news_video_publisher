@@ -96,7 +96,7 @@ Get-CimInstance Win32_Process | Where-Object {
 }
 
 # 6. Launch Watcher, Worker, and Local Dashboard
-Start-Process -FilePath ".\.venv\Scripts\nvp.exe" -ArgumentList "watch --interval 3" -WorkingDirectory $RootDir -WindowStyle Minimized
+Start-Process -FilePath ".\.venv\Scripts\nvp.exe" -ArgumentList "watch --interval 30" -WorkingDirectory $RootDir -WindowStyle Minimized
 Start-Process -FilePath ".\.venv\Scripts\arq.exe" -ArgumentList "publisher.queue.worker.WorkerSettings" -WorkingDirectory $RootDir -WindowStyle Minimized
 Start-Process -FilePath ".\.venv\Scripts\nvp.exe" -ArgumentList "dashboard --host 127.0.0.1 --port 8787" -WorkingDirectory $RootDir -WindowStyle Minimized
 
