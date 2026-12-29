@@ -1,0 +1,45 @@
+# Optional Multi-PC Office LAN Master Docker Compose (#7)
+# Use ONLY when running 2+ Helper Worker PCs in your Office LAN!
+# Set strong NVP_LAN_DB_PASSWORD and NVP_LAN_REDIS_PASSWORD in .env before starting.
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: nvp-postgres-master
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: db
+      POSTGRES_USER: db
+      POSTGRES_PASSWORD: ${NVP_LAN_DB_PASSWORD:-db}
+    ports:
+      - "0.0.0.0:54332:5432"
+    volumes:
+      - nvp_pg_master_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U db -d db"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: nvp-redis-master
+    restart: unless-stopped
+    command: >
+      sh -c 'if [ -n "$$NVP_LAN_REDIS_PASSWORD" ];
+      then redis-server --appendonly yes --requirepass "$$NVP_LAN_REDIS_PASSWORD";
+      else redis-server --appendonly yes; fi'
+    environment:
+      NVP_LAN_REDIS_PASSWORD: ${NVP_LAN_REDIS_PASSWORD:-}
+    ports:
+      - "0.0.0.0:6379:6379"
+    volumes:
+      - nvp_redis_master_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  nvp_pg_master_data:
+  nvp_redis_master_data:
